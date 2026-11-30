@@ -1,8 +1,8 @@
 import asyncio
 import os
-from fastapi import FastAPI
-from fastapi import Request
-from fastapi.responses import JSONResponse, PlainTextResponse
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.exception_handlers import http_exception_handler
+from fastapi.responses import JSONResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from mangum import Mangum
 from routes.auth import router as auth_router
@@ -34,6 +34,17 @@ async def unhandled_exception_handler(request: Request, exc: Exception) -> Plain
         f"{type(exc).__name__}: {exc}",
         status_code=500,
     )
+
+
+@app.exception_handler(HTTPException)
+async def http_exception_handler_for_browser_authentication(
+    request: Request,
+    exc: HTTPException,
+) -> Response:
+    if "text/html" in request.headers.get("accept", "").lower():
+        if exc.status_code in (401, 403):
+            return RedirectResponse(url="/shop/all", status_code=303)
+    return await http_exception_handler(request, exc)
 
 
 # Web App Manifest for Android & PWA
