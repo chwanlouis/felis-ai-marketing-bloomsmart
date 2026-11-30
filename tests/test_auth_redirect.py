@@ -2,8 +2,11 @@ from fastapi.testclient import TestClient
 import pytest
 
 from lambda_function import app
+from models.session import SessionModel
 from models.user import UserModel
 from repository.product import product_repository
+from repository.session import session_repository
+from repository.user import user_repository
 from tools.permissions import get_current_user
 
 
@@ -29,7 +32,7 @@ def test_unauthenticated_pages_redirect_to_login() -> None:
             assert response.headers["location"] == "/login"
 
 
-def test_shop_catalog_is_public_but_cart_requires_login(
+def test_guest_can_browse_and_use_cart_before_login(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(
@@ -56,10 +59,62 @@ def test_shop_catalog_is_public_but_cart_requires_login(
 
     assert catalog_response.status_code == 200
     assert "公開產品" in catalog_response.text
-    assert "登入後購物" in catalog_response.text
-    assert "登入後購買" in catalog_response.text
-    assert cart_response.status_code == 303
-    assert cart_response.headers["location"] == "/login"
+    assert "加入購物車" in catalog_response.text
+    assert "data-guest-cart-add" in catalog_response.text
+    assert cart_response.status_code == 200
+    assert "data-guest-checkout" in cart_response.text
+    assert "guest-cart.js" in cart_response.text
+
+
+def test_login_merges_guest_cart_with_existing_session_cart(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    user = _customer_user()
+    session = SessionModel(
+        session_id="test-session",
+        user_id=user.user_id,
+        username=user.username,
+        role=user.role,
+        created_at=1,
+        expires_at=9999999999,
+        cart=[{"product_id": "public-product", "quantity": "2"}],
+    )
+    saved_cart: list[dict[str, object]] = []
+    monkeypatch.setattr(
+        user_repository,
+        "verify_identifier_password",
+        lambda _identifier, _password: user,
+    )
+    monkeypatch.setattr(session_repository, "create_session", lambda user: session)
+
+    def save_cart(_session_id: str, cart: list[dict[str, object]]) -> bool:
+        saved_cart.extend(cart)
+        return True
+
+    monkeypatch.setattr(session_repository, "update_cart", save_cart)
+    monkeypatch.setattr(
+        product_repository,
+        "get_product",
+        lambda _product_id: {"unit": "件", "is_suspend": False},
+    )
+
+    with TestClient(app) as client:
+        response = client.post(
+            "/login",
+            data={
+                "identifier": user.username,
+                "password": "test-password",
+                "guest_cart": '{"public-product": 3, "another-product": 1}',
+            },
+            follow_redirects=False,
+        )
+
+    assert response.status_code == 303
+    assert response.headers["location"] == "/shop/cart?guest_cart_merged=1"
+    assert saved_cart == [
+        {"product_id": "public-product", "quantity": 5},
+        {"product_id": "another-product", "quantity": 1},
+    ]
 
 
 def test_root_opens_public_shop_and_login_has_its_own_route() -> None:

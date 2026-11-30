@@ -2,13 +2,11 @@
 <div class="shop-header">
     <div><h1>網上商店</h1>
         {% if is_authenticated %}<p>選擇產品加入購物車。</p>
-        {% else %}<p>瀏覽產品，登入後即可加入購物車。</p>{% endif %}
+        {% else %}<p>選擇產品加入本機購物車，登入後即可結帳。</p>{% endif %}
     </div>
-    {% if is_authenticated %}
-    <a class="btn btn-green shop-cart-button" href="/shop/cart" aria-label="購物車">🛒 購物車</a>
-    {% else %}
-    <a class="btn btn-green shop-cart-button" href="/login" aria-label="登入購物">登入後購物</a>
-    {% endif %}
+    <a class="btn btn-green shop-cart-button" href="/shop/cart" aria-label="購物車">
+        🛒 購物車{% if not is_authenticated %}（<span data-guest-cart-count>0</span>）{% endif %}
+    </a>
 </div>
 <nav class="shop-filter">
     <a class="btn {% if selected_type == 'all' %}btn-blue active{% else %}btn-gray{% endif %}"
@@ -39,7 +37,13 @@
                 <button class="btn btn-blue" type="submit">加入購物車</button>
             </form>
             {% else %}
-            <a class="btn btn-blue" href="/login">登入後購買</a>
+            <form action="/shop/cart/add" method="post" class="shop-add-form" data-guest-cart-add>
+                <input type="hidden" name="product_id" value="{{ product.id }}">
+                <input type="number" name="quantity" value="1" min="{{ product.quantity_step }}"
+                       max="99" step="{{ product.quantity_step }}" aria-label="數量">
+                <button class="btn btn-blue" type="submit">加入購物車</button>
+            </form>
+            <p data-guest-cart-status role="status" aria-live="polite"></p>
             {% endif %}
         </div>
     </article>
@@ -49,6 +53,19 @@
 {% elif page_kind == "cart" %}
 <h1>購物車</h1>
 <a class="btn btn-blue" href="/shop/all">繼續購物</a>
+{% if not is_authenticated %}
+<div class="card shop-cart-panel">
+    <table class="shop-cart-table">
+        <thead><tr><th>產品</th><th>單價</th><th>數量</th><th>小計</th><th>操作</th></tr></thead>
+        <tbody data-guest-cart-rows></tbody>
+    </table>
+    <h2 class="shop-cart-total">總額：$<span data-guest-cart-total>0.00</span></h2>
+    <p data-guest-cart-message role="status" aria-live="polite"></p>
+    <p data-guest-cart-empty>購物車是空的。</p>
+    <a class="btn btn-green" href="/login" data-guest-checkout hidden>登入並前往結帳</a>
+</div>
+<script type="application/json" id="guest-cart-products">{{ guest_cart_products|tojson }}</script>
+{% else %}
 <div class="card shop-cart-panel">
     <table class="shop-cart-table">
         <thead><tr><th>產品</th><th>單價</th><th>數量</th><th>小計</th><th>操作</th></tr></thead>
@@ -90,6 +107,7 @@
     </form>
     {% endif %}
 </div>
+{% endif %}
 
 {% elif page_kind == "customer_orders" %}
 <h1>我的訂單</h1>
@@ -142,4 +160,7 @@
         </form></td>
     </tr>{% else %}<tr><td colspan="5">暫無訂單。</td></tr>{% endfor %}
 </table></div>
+{% endif %}
+{% if page_kind in ["shop", "cart"] %}
+<script src="/static/guest-cart.js" defer></script>
 {% endif %}

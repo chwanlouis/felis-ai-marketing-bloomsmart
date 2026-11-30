@@ -99,6 +99,13 @@ def _product_view(product: dict) -> dict[str, object]:
     }
 
 
+def _guest_cart_product_view(product: dict) -> dict[str, object]:
+    view = _product_view(product)
+    view["price"] = format(view["price"], ".2f")
+    view["is_suspended"] = bool(product.get("is_suspend", False))
+    return view
+
+
 @router.get("/shop", response_class=HTMLResponse)
 def shop_root():
     return RedirectResponse(url="/shop/all", status_code=status.HTTP_303_SEE_OTHER)
@@ -131,11 +138,21 @@ def add_to_cart(
 
 
 @router.get("/shop/cart", response_class=HTMLResponse)
-def cart_page(session: str = Cookie(default=None)):
-    result, response = _require_session(session)
-    if response:
-        return response
-    active_session, user = result
+def cart_page(session: str = Cookie(default=None)) -> HTMLResponse:
+    active_session, user = _get_active_session(session)
+    if not active_session or not user:
+        products = [
+            _guest_cart_product_view(product)
+            for product in product_repository.list_products()
+        ]
+        return _render_shop_page(
+            "購物車",
+            "cart",
+            None,
+            is_authenticated=False,
+            guest_cart_products=products,
+        )
+
     lines, total = get_cart_lines(active_session)
     customer_options = []
     if has_permission(user, Permission.ORDER_CREATE_ANY):
@@ -164,6 +181,7 @@ def cart_page(session: str = Cookie(default=None)):
         total=total,
         has_suspended=any(line.is_suspended for line in lines),
         customer_options=customer_options,
+        is_authenticated=True,
     )
 
 

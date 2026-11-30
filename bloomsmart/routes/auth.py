@@ -16,6 +16,7 @@ from models.auth import EmailLoginRequest, SetPasswordRequest
 from models.user import UserModel, UserRole
 from tools.logger import get_logger
 from tools.permissions import get_current_user
+from services.cart_service import merge_guest_cart
 
 
 router = APIRouter()
@@ -26,13 +27,30 @@ def _landing_url() -> str:
     return "/shop/all"
 
 
-def _session_response(user: UserModel) -> RedirectResponse:
+def _session_response(
+    user: UserModel,
+    guest_cart: str = "",
+) -> RedirectResponse:
     session = session_repository.create_session(user=user)
     if not session:
         logger.error("Login session creation failed: user_id=%s", user.user_id)
         return RedirectResponse(url="/login?error=session", status_code=status.HTTP_303_SEE_OTHER)
 
-    landing_url = _landing_url()
+    if guest_cart:
+        try:
+            cart_saved = merge_guest_cart(session, guest_cart)
+        except ValueError as exc:
+            logger.warning("Guest cart could not be merged: user_id=%s error=%s", user.user_id, exc)
+            session_repository.delete_session(session.session_id)
+            return RedirectResponse(url="/login?error=cart", status_code=status.HTTP_303_SEE_OTHER)
+        if not cart_saved:
+            logger.error("Guest cart persistence failed: user_id=%s", user.user_id)
+            session_repository.delete_session(session.session_id)
+            return RedirectResponse(url="/login?error=cart", status_code=status.HTTP_303_SEE_OTHER)
+        landing_url = "/shop/cart?guest_cart_merged=1"
+    else:
+        landing_url = _landing_url()
+
     response = RedirectResponse(url=landing_url, status_code=status.HTTP_303_SEE_OTHER)
     response.set_cookie(
         key="session",
@@ -63,19 +81,24 @@ def login_page(error: str = Query(default=""), session: str = Cookie(default=Non
     messages = {
         "1": "帳號、電郵地址、手機號碼或密碼錯誤，請重新再試。",
         "session": "無法建立登入工作階段，請稍後再試。",
+        "cart": "購物車無法同步，請保留購物車資料並重新登入。",
     }
     return get_login_html(error_msg=messages.get(error, ""))
 
 
 @router.post("/login")
-def handle_login(identifier: str = Form(...), password: str = Form(...)):
+def handle_login(
+    identifier: str = Form(...),
+    password: str = Form(...),
+    guest_cart: str = Form(default=""),
+) -> RedirectResponse:
     user = user_repository.verify_identifier_password(identifier, password)
     if not user:
         logger.warning("Password login failed")
         return RedirectResponse(url="/login?error=1", status_code=status.HTTP_303_SEE_OTHER)
 
     logger.info("Password login succeeded: user_id=%s", user.user_id)
-    return _session_response(user)
+    return _session_response(user, guest_cart)
 
 
 @router.post("/login/email")

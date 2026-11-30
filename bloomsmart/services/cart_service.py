@@ -1,11 +1,14 @@
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
+import json
 from typing import Any
 
 from models.product import ProductUnit
 from repository.product import product_repository
 from repository.session import session_repository
+from tools.logger import get_logger
 
+logger = get_logger(__name__)
 
 @dataclass(frozen=True)
 class CartLine:
@@ -42,6 +45,43 @@ def save_cart(session: Any, cart: dict[str, Decimal]) -> bool:
             for product_id, quantity in cart.items()
         ],
     )
+
+
+def merge_guest_cart(session: Any, serialized_cart: str) -> bool:
+    try:
+        guest_cart = json.loads(serialized_cart)
+    except json.JSONDecodeError as exc:
+        raise ValueError("Guest cart payload is invalid") from exc
+    if not isinstance(guest_cart, dict):
+        raise ValueError("Guest cart payload must be an object")
+
+    cart = cart_map(session)
+    for raw_product_id, raw_quantity in guest_cart.items():
+        product_id = str(raw_product_id).strip()
+        try:
+            quantity = Decimal(str(raw_quantity))
+        except (InvalidOperation, TypeError, ValueError):
+            logger.warning("Ignoring invalid guest cart quantity: product_id=%s", product_id)
+            continue
+        if not product_id or not quantity.is_finite() or quantity <= 0:
+            logger.warning("Ignoring invalid guest cart item: product_id=%s", product_id)
+            continue
+
+        product = product_repository.get_product(product_id)
+        if not product:
+            logger.warning("Ignoring unavailable guest cart product: product_id=%s", product_id)
+            continue
+        try:
+            quantity = validate_quantity(quantity, str(product.get("unit", "")))
+        except ValueError:
+            logger.warning("Ignoring invalid guest cart quantity: product_id=%s", product_id)
+            continue
+
+        cart[product_id] = min(
+            cart.get(product_id, Decimal("0")) + quantity,
+            Decimal("99"),
+        )
+    return save_cart(session, cart)
 
 
 def format_quantity(quantity: Decimal) -> str:
