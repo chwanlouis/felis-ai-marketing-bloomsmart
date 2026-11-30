@@ -22,17 +22,8 @@ router = APIRouter()
 logger = get_logger(__name__)
 
 
-def _landing_url(role: str | UserRole) -> str:
-    return (
-        "/products"
-        if role in {
-            UserRole.ROOT,
-            UserRole.ADMIN,
-            UserRole.ROOT.value,
-            UserRole.ADMIN.value,
-        }
-        else "/shop/all"
-    )
+def _landing_url() -> str:
+    return "/shop/all"
 
 
 def _session_response(user: UserModel) -> RedirectResponse:
@@ -41,7 +32,7 @@ def _session_response(user: UserModel) -> RedirectResponse:
         logger.error("Login session creation failed: user_id=%s", user.user_id)
         return RedirectResponse(url="/?error=session", status_code=status.HTTP_303_SEE_OTHER)
 
-    landing_url = _landing_url(user.role)
+    landing_url = _landing_url()
     response = RedirectResponse(url=landing_url, status_code=status.HTTP_303_SEE_OTHER)
     response.set_cookie(
         key="session",
