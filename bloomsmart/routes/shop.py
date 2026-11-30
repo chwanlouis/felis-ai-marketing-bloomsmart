@@ -55,7 +55,7 @@ def _get_active_session(session_id: str | None):
 def _require_session(session_id: str | None):
     session, user = _get_active_session(session_id)
     if not session or not user:
-        return None, RedirectResponse(url="/", status_code=status.HTTP_303_SEE_OTHER)
+        return None, RedirectResponse(url="/login", status_code=status.HTTP_303_SEE_OTHER)
     return (session, user), None
 
 

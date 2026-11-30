@@ -42,7 +42,9 @@ async def http_exception_handler_for_browser_authentication(
     exc: HTTPException,
 ) -> Response:
     if "text/html" in request.headers.get("accept", "").lower():
-        if exc.status_code in (401, 403):
+        if exc.status_code == 401:
+            return RedirectResponse(url="/login", status_code=303)
+        if exc.status_code == 403:
             return RedirectResponse(url="/shop/all", status_code=303)
     return await http_exception_handler(request, exc)
 

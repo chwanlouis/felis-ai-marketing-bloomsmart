@@ -7,7 +7,7 @@
     {% if is_authenticated %}
     <a class="btn btn-green shop-cart-button" href="/shop/cart" aria-label="購物車">🛒 購物車</a>
     {% else %}
-    <a class="btn btn-green shop-cart-button" href="/" aria-label="登入購物">登入後購物</a>
+    <a class="btn btn-green shop-cart-button" href="/login" aria-label="登入購物">登入後購物</a>
     {% endif %}
 </div>
 <nav class="shop-filter">
@@ -39,7 +39,7 @@
                 <button class="btn btn-blue" type="submit">加入購物車</button>
             </form>
             {% else %}
-            <a class="btn btn-blue" href="/">登入後購買</a>
+            <a class="btn btn-blue" href="/login">登入後購買</a>
             {% endif %}
         </div>
     </article>

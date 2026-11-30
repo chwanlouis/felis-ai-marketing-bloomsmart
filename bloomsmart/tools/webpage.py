@@ -55,7 +55,7 @@ def render_page(
         sidebar_footer_html=(
             '<a href="/logout" class="btn btn-red" style="width:100%; text-align:center; box-sizing:border-box;">登出系統</a>'
             if current_user
-            else '<a href="/" class="btn btn-blue" style="width:100%; text-align:center; box-sizing:border-box;">登入</a>'
+            else '<a href="/login" class="btn btn-blue" style="width:100%; text-align:center; box-sizing:border-box;">登入</a>'
         ),
     )
 

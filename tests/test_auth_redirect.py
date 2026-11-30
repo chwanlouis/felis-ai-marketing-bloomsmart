@@ -1,4 +1,5 @@
 from fastapi.testclient import TestClient
+import pytest
 
 from lambda_function import app
 from models.user import UserModel
@@ -25,10 +26,12 @@ def test_unauthenticated_pages_redirect_to_login() -> None:
             )
 
             assert response.status_code == 303
-            assert response.headers["location"] == "/"
+            assert response.headers["location"] == "/login"
 
 
-def test_shop_catalog_is_public_but_cart_requires_login(monkeypatch) -> None:
+def test_shop_catalog_is_public_but_cart_requires_login(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.setattr(
         product_repository,
         "list_products",
@@ -56,7 +59,18 @@ def test_shop_catalog_is_public_but_cart_requires_login(monkeypatch) -> None:
     assert "登入後購物" in catalog_response.text
     assert "登入後購買" in catalog_response.text
     assert cart_response.status_code == 303
-    assert cart_response.headers["location"] == "/"
+    assert cart_response.headers["location"] == "/login"
+
+
+def test_root_opens_public_shop_and_login_has_its_own_route() -> None:
+    with TestClient(app) as client:
+        home_response = client.get("/", follow_redirects=False)
+        login_response = client.get("/login")
+
+    assert home_response.status_code == 303
+    assert home_response.headers["location"] == "/shop/all"
+    assert login_response.status_code == 200
+    assert "登入 Felis AI" in login_response.text
 
 
 def test_api_authentication_failure_remains_401() -> None:

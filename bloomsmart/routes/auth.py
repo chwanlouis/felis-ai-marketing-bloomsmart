@@ -30,7 +30,7 @@ def _session_response(user: UserModel) -> RedirectResponse:
     session = session_repository.create_session(user=user)
     if not session:
         logger.error("Login session creation failed: user_id=%s", user.user_id)
-        return RedirectResponse(url="/?error=session", status_code=status.HTTP_303_SEE_OTHER)
+        return RedirectResponse(url="/login?error=session", status_code=status.HTTP_303_SEE_OTHER)
 
     landing_url = _landing_url()
     response = RedirectResponse(url=landing_url, status_code=status.HTTP_303_SEE_OTHER)
@@ -47,12 +47,17 @@ def _session_response(user: UserModel) -> RedirectResponse:
 
 
 @router.get("/", response_class=HTMLResponse)
+def public_home() -> RedirectResponse:
+    return RedirectResponse(url="/shop/all", status_code=status.HTTP_303_SEE_OTHER)
+
+
+@router.get("/login", response_class=HTMLResponse)
 def login_page(error: str = Query(default=""), session: str = Cookie(default=None)):
     if session:
         active_session = session_repository.get_valid_session(session)
         if active_session:
             return RedirectResponse(
-                url=_landing_url(active_session.role),
+                url=_landing_url(),
                 status_code=status.HTTP_303_SEE_OTHER,
             )
     messages = {
@@ -67,7 +72,7 @@ def handle_login(identifier: str = Form(...), password: str = Form(...)):
     user = user_repository.verify_identifier_password(identifier, password)
     if not user:
         logger.warning("Password login failed")
-        return RedirectResponse(url="/?error=1", status_code=status.HTTP_303_SEE_OTHER)
+        return RedirectResponse(url="/login?error=1", status_code=status.HTTP_303_SEE_OTHER)
 
     logger.info("Password login succeeded: user_id=%s", user.user_id)
     return _session_response(user)
@@ -168,7 +173,7 @@ def register_user(
             detail="Username, email, or WhatsApp number already registered or invalid.",
         )
 
-    return _redirect("/")
+    return _redirect("/login")
 
 
 @router.get("/logout")
@@ -176,6 +181,6 @@ def logout(session: str = Cookie(default=None)):
     if session:
         session_repository.delete_session(session)
         logger.info("Logout completed")
-    response = RedirectResponse(url="/", status_code=status.HTTP_303_SEE_OTHER)
+    response = RedirectResponse(url="/shop/all", status_code=status.HTTP_303_SEE_OTHER)
     response.delete_cookie(key="session")
     return response
