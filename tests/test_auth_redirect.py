@@ -2,6 +2,7 @@ from fastapi.testclient import TestClient
 
 from lambda_function import app
 from models.user import UserModel
+from repository.product import product_repository
 from tools.permissions import get_current_user
 
 
@@ -25,6 +26,37 @@ def test_unauthenticated_pages_redirect_to_login() -> None:
 
             assert response.status_code == 303
             assert response.headers["location"] == "/"
+
+
+def test_shop_catalog_is_public_but_cart_requires_login(monkeypatch) -> None:
+    monkeypatch.setattr(
+        product_repository,
+        "list_products",
+        lambda: [
+            {
+                "id": "public-product",
+                "cn_name": "公開產品",
+                "en_name": "Public product",
+                "price": "10",
+                "unit": "件",
+                "product_description": "",
+                "photo_url": "",
+                "product_type": "",
+                "is_suspend": False,
+            }
+        ],
+    )
+
+    with TestClient(app) as client:
+        catalog_response = client.get("/shop/all", follow_redirects=False)
+        cart_response = client.get("/shop/cart", follow_redirects=False)
+
+    assert catalog_response.status_code == 200
+    assert "公開產品" in catalog_response.text
+    assert "登入後購物" in catalog_response.text
+    assert "登入後購買" in catalog_response.text
+    assert cart_response.status_code == 303
+    assert cart_response.headers["location"] == "/"
 
 
 def test_api_authentication_failure_remains_401() -> None:

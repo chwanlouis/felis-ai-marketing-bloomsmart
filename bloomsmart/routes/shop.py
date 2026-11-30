@@ -72,7 +72,7 @@ def _require_admin(session_id: str | None):
 def _render_shop_page(
     title: str,
     page_kind: str,
-    current_user: UserModel,
+    current_user: UserModel | None,
     **context: object,
 ) -> HTMLResponse:
     content = render_content_template(
@@ -411,10 +411,7 @@ def shop_page(
     product_type: str = "all",
     session: str = Cookie(default=None),
 ):
-    result, response = _require_session(session)
-    if response:
-        return response
-    _, user = result
+    _, user = _get_active_session(session)
     products = [
         product
         for product in product_repository.list_products()
@@ -449,4 +446,5 @@ def shop_page(
         products=product_views,
         selected_type=selected_type,
         product_types=available_types,
+        is_authenticated=user is not None,
     )

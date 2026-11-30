@@ -1,7 +1,14 @@
 {% if page_kind == "shop" %}
 <div class="shop-header">
-    <div><h1>網上商店</h1><p>選擇產品加入購物車。</p></div>
+    <div><h1>網上商店</h1>
+        {% if is_authenticated %}<p>選擇產品加入購物車。</p>
+        {% else %}<p>瀏覽產品，登入後即可加入購物車。</p>{% endif %}
+    </div>
+    {% if is_authenticated %}
     <a class="btn btn-green shop-cart-button" href="/shop/cart" aria-label="購物車">🛒 購物車</a>
+    {% else %}
+    <a class="btn btn-green shop-cart-button" href="/" aria-label="登入購物">登入後購物</a>
+    {% endif %}
 </div>
 <nav class="shop-filter">
     <a class="btn {% if selected_type == 'all' %}btn-blue active{% else %}btn-gray{% endif %}"
@@ -24,12 +31,16 @@
             <div class="shop-product-en">{{ product.en_name }}</div>
             <p>{{ product.description }}</p>
             <div class="shop-product-price">${{ product.price }} / {{ product.unit }}</div>
+            {% if is_authenticated %}
             <form action="/shop/cart/add" method="post" class="shop-add-form">
                 <input type="hidden" name="product_id" value="{{ product.id }}">
                 <input type="number" name="quantity" value="1" min="{{ product.quantity_step }}"
                        max="99" step="{{ product.quantity_step }}" aria-label="數量">
                 <button class="btn btn-blue" type="submit">加入購物車</button>
             </form>
+            {% else %}
+            <a class="btn btn-blue" href="/">登入後購買</a>
+            {% endif %}
         </div>
     </article>
     {% else %}<p>此類別暫無產品。</p>{% endfor %}

@@ -38,7 +38,7 @@ def render_page(
     title: str,
     active_tab: str,
     content_html: str,
-    current_user: UserModel,
+    current_user: UserModel | None,
     active_subtab: str = "",
 ) -> str:
     active_prod = "active" if active_tab == "products" else ""
@@ -52,6 +52,11 @@ def render_page(
         active_quotation="active" if active_subtab == "quotation" else "",
         active_promotion="active" if active_subtab == "promotion" else "",
         sidebar_html=_render_sidebar(current_user, active_tab, active_subtab),
+        sidebar_footer_html=(
+            '<a href="/logout" class="btn btn-red" style="width:100%; text-align:center; box-sizing:border-box;">登出系統</a>'
+            if current_user
+            else '<a href="/" class="btn btn-blue" style="width:100%; text-align:center; box-sizing:border-box;">登入</a>'
+        ),
     )
 
 
@@ -71,10 +76,13 @@ def _render_template(template_name: str, **values: str) -> str:
 
 
 def _render_sidebar(
-    current_user: UserModel,
+    current_user: UserModel | None,
     active_tab: str,
     active_subtab: str,
 ) -> str:
+    if current_user is None:
+        return '<li><a href="/shop/all">網上商店</a></li>'
+
     def allowed(permission: Permission) -> bool:
         return has_permission(current_user, permission)
 
