@@ -10,7 +10,7 @@ from repository.order import order_repository
 from repository.product import product_repository
 from repository.session import session_repository
 from repository.user import Role, user_repository
-from models.product import ProductType
+from models.product import ProductType, parse_product_types
 from models.user import UserModel
 from tools.logger import get_logger
 from tools.permissions import Permission, has_permission
@@ -439,21 +439,14 @@ def shop_page(
     product_views = [
         _product_view(product)
         for product in products
-        if selected_type == "all" or selected_type in {
-            value.strip()
-            for value in str(product.get("product_type", "")).split("|")
-            if value.strip()
-        }
+        if selected_type == "all"
+        or selected_type in parse_product_types(product.get("product_type", ""))
     ]
     available_types = [
         product_type
         for product_type in PRODUCT_TYPES
         if any(
-            product_type in {
-                value.strip()
-                for value in str(product.get("product_type", "")).split("|")
-                if value.strip()
-            }
+            product_type in parse_product_types(product.get("product_type", ""))
             for product in products
         )
     ]

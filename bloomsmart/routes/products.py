@@ -8,7 +8,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Stre
 from tools.s3_client import upload_photo_to_s3
 from tools.logger import get_logger
 from repository.product import product_repository
-from models.product import ProductType, ProductUnit
+from models.product import ProductType, ProductUnit, parse_product_types
 from tools.webpage import render_content_template, render_page
 from models.user import UserModel
 from tools.permissions import Permission, PermissionChecker
@@ -39,8 +39,7 @@ def products_page(
     products = product_repository.list_products()
     product_views = []
     for product in products:
-        raw_types = str(product.get("product_type", ""))
-        types = [value.strip() for value in raw_types.split("|") if value.strip()]
+        types = parse_product_types(product.get("product_type", ""))
         description = str(product.get("product_description", "") or "")
         cn_name = str(product.get("cn_name", "") or "")
         en_name = str(product.get("en_name", "") or "")
@@ -111,11 +110,7 @@ def export_product_pdf(
         if product.get("is_suspend") is not True
         and (
             selected_type == "all"
-            or selected_type in {
-                value.strip()
-                for value in str(product.get("product_type", "")).split("|")
-                if value.strip()
-            }
+            or selected_type in parse_product_types(product.get("product_type", ""))
         )
     ]
     pdf_content = build_product_catalog_pdf(products, selected_type)

@@ -24,6 +24,7 @@ class ProductType(str, Enum):
     HORMONE_FREE = "無激素食品"
     HALAL = "清真食品"
     PET_FOOD = "寵物食品"
+    SEASONING = "調味料"
     HOT_SELLING = "🔥熱賣產品"
     LIMITED_TIME = "⚡期間限定"
 
@@ -42,6 +43,21 @@ _LEGACY_PRODUCT_TYPE_VALUES = {
     "熱賣產品": ProductType.HOT_SELLING.value,
     "期間限定": ProductType.LIMITED_TIME.value,
 }
+
+
+def parse_product_types(value: Any) -> list[str]:
+    if isinstance(value, str):
+        values = value.split("|")
+    elif isinstance(value, list):
+        values = value
+    else:
+        return []
+
+    return [
+        _LEGACY_PRODUCT_TYPE_VALUES.get(item.strip(), item.strip())
+        for item in values
+        if isinstance(item, str) and item.strip()
+    ]
 
 
 class ProductModel(BaseModel):
@@ -63,14 +79,8 @@ class ProductModel(BaseModel):
         if isinstance(value, dict):
             payload = dict(value)
             raw_types = payload.get("product_type", [])
-            if isinstance(raw_types, str):
-                raw_types = raw_types.split("|")
-            if isinstance(raw_types, list):
-                payload["product_type"] = [
-                    _LEGACY_PRODUCT_TYPE_VALUES.get(item.strip(), item.strip())
-                    for item in raw_types
-                    if item.strip()
-                ]
+            if isinstance(raw_types, (str, list)):
+                payload["product_type"] = parse_product_types(raw_types)
             raw_unit = str(payload.get("unit", "")).strip()
             payload["unit"] = raw_unit or ProductUnit.PACK.value
             return payload

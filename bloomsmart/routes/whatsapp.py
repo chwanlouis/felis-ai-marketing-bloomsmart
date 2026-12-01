@@ -6,6 +6,7 @@ from repository.product import product_repository
 from tools.webpage import render_content_template, render_page
 from tools.logger import get_logger
 from models.user import UserModel
+from models.product import parse_product_types
 from tools.permissions import Permission, PermissionChecker
 
 router = APIRouter()
@@ -29,12 +30,20 @@ def quotation_page(
 
     products = product_repository.list_products()
 
-    types = sorted({str(p.get("product_type", "一般")) for p in products})
+    types = sorted({
+        product_type
+        for product in products
+        for product_type in parse_product_types(product.get("product_type", "一般"))
+    })
 
     filtered = (
         products
         if filter_type == "all"
-        else [p for p in products if p.get("product_type") == filter_type]
+        else [
+            product
+            for product in products
+            if filter_type in parse_product_types(product.get("product_type", ""))
+        ]
     )
 
     msg_lines = ["📋 *成俊凍肉 — 每日報價單* 📋\n"]
@@ -76,11 +85,19 @@ def promotion_page(
 ):
 
     products = product_repository.list_products()
-    types = sorted({str(p.get("product_type", "一般")) for p in products})
+    types = sorted({
+        product_type
+        for product in products
+        for product_type in parse_product_types(product.get("product_type", "一般"))
+    })
     filtered = (
         products
         if filter_type == "all"
-        else [p for p in products if p.get("product_type") == filter_type]
+        else [
+            product
+            for product in products
+            if filter_type in parse_product_types(product.get("product_type", ""))
+        ]
     )
 
     msg_lines = ["📣 *成俊凍肉 — 產品推廣* 📣\n"]
