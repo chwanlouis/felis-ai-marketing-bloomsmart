@@ -157,17 +157,29 @@ jobs:
           PRODUCT_PDF_QUEUE_ARN: ${{ steps.product-pdf-queue.outputs.queue_arn }}
         run: |
           FUNCTION_NAME=felis-ai-marketing-bloomsmart-crm-uat
+          sleep 15
+          
           MAPPING_UUID="$(aws lambda list-event-source-mappings \
             --function-name "$FUNCTION_NAME" \
             --event-source-arn "$PRODUCT_PDF_QUEUE_ARN" \
             --query 'EventSourceMappings[0].UUID' \
             --output text)"
           if [ -z "$MAPPING_UUID" ] || [ "$MAPPING_UUID" = "None" ]; then
-            aws lambda create-event-source-mapping \
-              --function-name "$FUNCTION_NAME" \
-              --event-source-arn "$PRODUCT_PDF_QUEUE_ARN" \
-              --batch-size 1 \
-              --function-response-types ReportBatchItemFailures
+            for attempt in 1 2 3 4 5; do
+              if aws lambda create-event-source-mapping \
+                --function-name "$FUNCTION_NAME" \
+                --event-source-arn "$PRODUCT_PDF_QUEUE_ARN" \
+                --batch-size 1 \
+                --function-response-types ReportBatchItemFailures; then
+                break
+              fi
+              if [ "$attempt" -eq 5 ]; then
+                echo "Failed to create event source mapping after 5 attempts." >&2
+                exit 1
+              fi
+              echo "Waiting for IAM policy propagation (attempt $attempt/5)..."
+              sleep 10
+            done
           else
             aws lambda update-event-source-mapping \
               --uuid "$MAPPING_UUID" \
