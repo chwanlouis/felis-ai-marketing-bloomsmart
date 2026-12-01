@@ -61,10 +61,10 @@ jobs:
 
           REDRIVE_POLICY="$(jq -nc \
             --arg arn "$DLQ_ARN" \
-            '{deadLetterTargetArn:$arn,maxReceiveCount:"3"}')"
+            '{deadLetterTargetArn:$arn,maxReceiveCount:3}')"
           QUEUE_ATTRIBUTES="$(jq -nc \
             --arg redrive "$REDRIVE_POLICY" \
-            '{VisibilityTimeout:"1800",RedrivePolicy:($redrive|tojson)}')"
+            '{VisibilityTimeout:"1800",RedrivePolicy:$redrive}')"
           QUEUE_URL="$(aws sqs get-queue-url \
             --queue-name "$QUEUE_NAME" \
             --query QueueUrl \
