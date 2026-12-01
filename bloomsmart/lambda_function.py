@@ -83,7 +83,6 @@ app.include_router(products_router)
 app.include_router(whatsapp_router)
 app.include_router(shop_router)
 app.include_router(customers_router)
-
 handler = Mangum(app)
 
 
