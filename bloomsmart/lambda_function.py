@@ -77,7 +77,7 @@ def get_manifest():
         ]
     }
 
-# Include Routers
+
 app.include_router(auth_router)
 app.include_router(products_router)
 app.include_router(whatsapp_router)
