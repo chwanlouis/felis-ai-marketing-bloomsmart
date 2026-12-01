@@ -9,4 +9,5 @@ class SessionModel(BaseModel):
     role: str
     created_at: int
     expires_at: int
+    auth_version: int = 0
     cart: list[dict[str, Any]] = Field(default_factory=list)

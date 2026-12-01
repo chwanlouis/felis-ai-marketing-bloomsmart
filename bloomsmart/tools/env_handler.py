@@ -13,6 +13,8 @@ class EnvironmentHandler:
             os.environ.get("AWS_S3_BUCKET_NAME"),
         )
         self.GOOGLE_CLIENT_ID = os.getenv("GOOGLE_CLIENT_ID", "")
+        self.EMAIL_FROM_ADDRESS = os.getenv("EMAIL_FROM_ADDRESS", "")
+        self.PUBLIC_BASE_URL = os.getenv("PUBLIC_BASE_URL", "")
 
 
 environment_handler = EnvironmentHandler()

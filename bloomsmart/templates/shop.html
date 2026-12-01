@@ -141,8 +141,9 @@
 
 {% elif page_kind == "admin_orders" %}
 <h1>訂單管理</h1>
+{% if invoice_message %}<div class="success-msg">{{ invoice_message }}</div>{% endif %}
 <div class="card admin-orders-table"><table>
-    <tr><th>訂單</th><th>客戶</th><th>產品及重量</th><th>總額</th><th>狀態</th></tr>
+    <tr><th>訂單</th><th>客戶</th><th>產品及重量</th><th>總額</th><th>狀態</th><th>發票電郵</th></tr>
     {% for order in orders %}<tr>
         <td>{{ order.short_id }}</td><td>{{ order.username }}</td>
         <td><form action="/orders/{{ order.order_id }}/weight" method="post">
@@ -158,7 +159,12 @@
             <select name="status">{% for value, label in statuses %}<option value="{{ value }}" {% if value == order.status %}selected{% endif %}>{{ label }}</option>{% endfor %}</select>
             <button class="btn btn-blue btn-sm">更新</button>
         </form></td>
-    </tr>{% else %}<tr><td colspan="5">暫無訂單。</td></tr>{% endfor %}
+        <td>{{ order.invoice_email_status_label }}{% if order.status == "confirmed" %}<br>
+            <form action="/orders/{{ order.order_id }}/invoice" method="post">
+                <button class="btn btn-blue btn-sm" type="submit">重新發送發票</button>
+            </form>{% endif %}
+        </td>
+    </tr>{% else %}<tr><td colspan="6">暫無訂單。</td></tr>{% endfor %}
 </table></div>
 {% endif %}
 {% if page_kind in ["shop", "cart"] %}

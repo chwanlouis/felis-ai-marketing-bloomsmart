@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="zh-HK">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>確認電郵地址 — Felis AI 工作區</title>
+    <link rel="apple-touch-icon" href="$app_icon_url">
+    <link rel="icon" type="image/jpeg" href="$app_icon_url">
+    <style>$critical_css</style>
+</head>
+<body class="auth-wrapper">
+    <div class="auth-card">
+        <h1>確認電郵地址</h1>
+        <p>按下方按鈕完成電郵地址驗證。</p>
+        <form action="/verify-email" method="POST">
+            <input type="hidden" name="token" value="$token">
+            <button type="submit" class="btn-blue" style="width:100%;">
+                確認並驗證
+            </button>
+        </form>
+    </div>
+</body>
+</html>

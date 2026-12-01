@@ -33,6 +33,43 @@ def get_login_html(error_msg: str = "", success_msg: str = "") -> str:
     )
 
 
+def get_forgot_password_html(message: str = "") -> str:
+    return _render_template(
+        "forgot_password.html",
+        message_block=f'<div class="success-msg">{escape(message)}</div>' if message else "",
+    )
+
+
+def get_email_verification_html(message: str = "") -> str:
+    return _render_template(
+        "email_verification.html",
+        message_block=f'<div class="success-msg">{escape(message)}</div>' if message else "",
+    )
+
+
+def get_email_verification_confirm_html(token: str) -> str:
+    return _render_template(
+        "email_verification_confirm.html",
+        token=escape(token),
+    )
+
+
+def get_reset_password_html(
+    token: str,
+    message: str = "",
+    is_error: bool = False,
+) -> str:
+    message_class = "error-msg" if is_error else "success-msg"
+    message_block = (
+        f'<div class="{message_class}">{escape(message)}</div>' if message else ""
+    )
+    return _render_template(
+        "reset_password.html",
+        token=escape(token),
+        message_block=message_block,
+    )
+
+
 def get_registration_html(error_msg: str = "") -> str:
     return _render_template(
         "registration.html",

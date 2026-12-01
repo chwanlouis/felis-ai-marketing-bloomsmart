@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="zh-HK">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>驗證電郵 — Felis AI 工作區</title>
+    <link rel="apple-touch-icon" href="$app_icon_url">
+    <link rel="icon" type="image/jpeg" href="$app_icon_url">
+    <style>$critical_css</style>
+</head>
+<body class="auth-wrapper">
+    <div class="auth-card">
+        <h1>驗證電郵地址</h1>
+        $message_block
+        <form action="/email-verification" method="POST">
+            <label for="email">註冊時使用的電郵地址</label>
+            <input type="email" id="email" name="email" required autocomplete="email">
+            <button type="submit" class="btn-blue" style="width:100%; margin-top:16px;">
+                發送驗證連結
+            </button>
+        </form>
+        <p><a href="/login">返回登入</a></p>
+    </div>
+</body>
+</html>

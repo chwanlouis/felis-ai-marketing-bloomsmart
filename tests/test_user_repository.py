@@ -103,3 +103,36 @@ def test_changing_customer_phone_requires_revalidation():
 
     assert result == "updated_revalidate"
     assert repository.get_user_by_id(user.user_id).is_validated is False
+
+
+def test_reset_and_verification_tokens_use_separate_eligibility_conditions() -> None:
+    class CaptureTable:
+        def __init__(self) -> None:
+            self.calls: list[dict[str, object]] = []
+
+        def update_item(self, **kwargs: object) -> None:
+            self.calls.append(kwargs)
+
+    class CaptureResource:
+        def __init__(self) -> None:
+            self.table = CaptureTable()
+
+        def Table(self, _name: str) -> CaptureTable:
+            return self.table
+
+    resource = CaptureResource()
+    repository = UserRepository(dynamodb_resource=resource)
+
+    assert repository.store_password_reset_token("u1", "reset-hash", 500, 100)
+    reset_call = resource.table.calls[-1]
+    reset_condition = str(reset_call["ConditionExpression"])
+    assert "#is_active = :true" in reset_condition
+    assert "#is_validated = :true" in reset_condition
+    assert "#is_email_verified = :true" in reset_condition
+
+    assert repository.store_email_verification_token("u1", "verify-hash", 500, 100)
+    verification_call = resource.table.calls[-1]
+    verification_condition = str(verification_call["ConditionExpression"])
+    assert "attribute_exists(#user_id)" in verification_condition
+    assert "#is_active" not in verification_condition
+    assert "#is_validated" not in verification_condition

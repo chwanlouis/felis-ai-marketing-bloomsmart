@@ -90,7 +90,12 @@ def get_current_user(
     current_session: Annotated[SessionModel, Depends(get_current_session)],
 ) -> UserModel:
     user = user_repository.get_user_by_id(current_session.user_id)
-    if not user or not user.is_active or not user.is_validated:
+    if (
+        not user
+        or not user.is_active
+        or not user.is_validated
+        or user.auth_version != current_session.auth_version
+    ):
         session_repository.delete_session(current_session.session_id)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,

@@ -1,8 +1,8 @@
 import time
 import uuid
 from decimal import Decimal
-from fastapi import APIRouter, Cookie, Form, HTTPException, status
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi import APIRouter, Cookie, Form, HTTPException, Query, status
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from models.order import OrderModel
 from repository.order import order_repository
 from repository.product import product_repository
@@ -26,6 +26,8 @@ from services.order_service import (
     update_final_weights,
     validate_status_transition,
 )
+from services.email import EmailDeliveryError, send_email
+from services.invoice_pdf import build_invoice_pdf
 router = APIRouter()
 logger = get_logger(__name__)
 ORDER_STATUSES = ("pending", "confirmed", "delivered", "completed", "cancelled")
@@ -37,6 +39,13 @@ STATUS_LABELS = {
     "cancelled": "已取消",
 }
 PRODUCT_TYPES = tuple(product_type.value for product_type in ProductType)
+INVOICE_EMAIL_STATUS_LABELS = {
+    "not_sent": "尚未發送",
+    "sending": "發送中",
+    "sent": "已發送",
+    "failed": "發送失敗",
+    "skipped": "未發送（客戶電郵未驗證）",
+}
 
 
 def _get_active_session(session_id: str | None):
@@ -44,7 +53,12 @@ def _get_active_session(session_id: str | None):
     if not session:
         return None, None
     user = user_repository.get_user_by_id(session.user_id)
-    if not user or not user.is_active or not user.is_validated:
+    if (
+        not user
+        or not user.is_active
+        or not user.is_validated
+        or user.auth_version != session.auth_version
+    ):
         session_repository.delete_session(session.session_id)
         return None, None
     return session, user
@@ -65,6 +79,50 @@ def _require_admin(session_id: str | None):
     if user.role not in {Role.ROOT.value, Role.ADMIN.value}:
         return None, RedirectResponse(url="/shop/all", status_code=status.HTTP_303_SEE_OTHER)
     return (session, user), None
+
+
+def _send_invoice(order_id: str) -> str:
+    order = order_repository.get_by_id(order_id)
+    if not order or order.status != "confirmed":
+        return "failed"
+    customer = user_repository.get_user_by_id(order.user_id)
+    if not customer or not customer.email or not customer.is_email_verified:
+        if not order_repository.update_invoice_email_status(order_id, "skipped"):
+            logger.error("Could not record skipped invoice email: order_id=%s", order_id)
+            return "failed"
+        return "skipped"
+    if not order_repository.update_invoice_email_status(order_id, "sending"):
+        logger.error("Could not record invoice email start: order_id=%s", order_id)
+        return "failed"
+
+    try:
+        pdf = build_invoice_pdf(order, customer)
+        send_email(
+            customer.email,
+            f"Bloomsmart 訂單發票 {order.order_id[:8]}",
+            (
+                f"訂單 {order.order_id} 已確認，發票 PDF 隨附於此電郵。"
+            ),
+            (
+                f"<p>訂單 {order.order_id} 已確認，發票 PDF 隨附於此電郵。</p>"
+            ),
+            attachment=pdf,
+            attachment_filename=f"invoice-{order.order_id[:8]}.pdf",
+        )
+    except (EmailDeliveryError, ArithmeticError, OSError, ValueError):
+        logger.exception("Invoice email delivery failed: order_id=%s", order_id)
+        if not order_repository.update_invoice_email_status(order_id, "failed"):
+            logger.error("Could not record invoice email failure: order_id=%s", order_id)
+        return "failed"
+
+    if not order_repository.update_invoice_email_status(
+        order_id,
+        "sent",
+        int(time.time()),
+    ):
+        logger.error("Invoice email sent but status could not be recorded: order_id=%s", order_id)
+        return "failed"
+    return "sent"
 
 
 def _render_shop_page(
@@ -344,7 +402,10 @@ def order_confirmation(order_id: str, session: str = Cookie(default=None)):
 
 
 @router.get("/orders", response_class=HTMLResponse)
-def admin_orders(session: str = Cookie(default=None)):
+def admin_orders(
+    session: str = Cookie(default=None),
+    invoice: str = Query(default=""),
+) -> Response:
     result, response = _require_admin(session)
     if response:
         return response
@@ -357,6 +418,11 @@ def admin_orders(session: str = Cookie(default=None)):
             "username": order.username,
             "total": order.total,
             "status": order.status,
+            "invoice_email_status": order.invoice_email_status,
+            "invoice_email_status_label": INVOICE_EMAIL_STATUS_LABELS.get(
+                order.invoice_email_status,
+                order.invoice_email_status,
+            ),
             "items": [
                 {
                     "name": str(item.get("name", "未命名產品")),
@@ -376,6 +442,11 @@ def admin_orders(session: str = Cookie(default=None)):
         user,
         orders=order_views,
         statuses=tuple(STATUS_LABELS.items()),
+        invoice_message={
+            "sent": "發票已發送至已驗證的客戶電郵地址。",
+            "skipped": "未發送發票：客戶沒有已驗證的電郵地址。",
+            "failed": "發票電郵發送失敗，請檢查設定後重試。",
+        }.get(invoice, ""),
     )
 
 
@@ -409,7 +480,7 @@ def update_order_status(
     order_id: str,
     status_value: str = Form(..., alias="status"),
     session: str = Cookie(default=None),
-):
+) -> RedirectResponse:
     _, response = _require_admin(session)
     if response:
         return response
@@ -424,7 +495,33 @@ def update_order_status(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if not order_repository.update_status(order_id, status_value):
         raise HTTPException(status_code=500, detail="Unable to update order")
+    if status_value == "confirmed":
+        invoice_result = _send_invoice(order_id)
+        return RedirectResponse(
+            url=f"/orders?invoice={invoice_result}",
+            status_code=status.HTTP_303_SEE_OTHER,
+        )
     return RedirectResponse(url="/orders", status_code=status.HTTP_303_SEE_OTHER)
+
+
+@router.post("/orders/{order_id}/invoice")
+def resend_order_invoice(
+    order_id: str,
+    session: str = Cookie(default=None),
+) -> RedirectResponse:
+    _, response = _require_admin(session)
+    if response:
+        return response
+    order = order_repository.get_by_id(order_id)
+    if not order:
+        raise HTTPException(status_code=404, detail="Order not found")
+    if order.status != "confirmed":
+        raise HTTPException(status_code=400, detail="Only confirmed orders have invoices")
+    invoice_result = _send_invoice(order_id)
+    return RedirectResponse(
+        url=f"/orders?invoice={invoice_result}",
+        status_code=status.HTTP_303_SEE_OTHER,
+    )
 
 
 @router.get("/shop/{product_type:path}", response_class=HTMLResponse)

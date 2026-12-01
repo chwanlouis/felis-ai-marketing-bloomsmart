@@ -36,6 +36,7 @@ class SessionRepository(DynamoDBBaseRepository[SessionModel]):
             "role": str(payload.get("role", "customer")).strip(),
             "created_at": int(payload.get("created_at", now)),
             "expires_at": int(payload.get("expires_at", now + DEFAULT_SESSION_EXPIRE_SECONDS)),
+            "auth_version": int(payload.get("auth_version", 0)),
             "cart": payload.get("cart", []),
         })
 
@@ -61,6 +62,7 @@ class SessionRepository(DynamoDBBaseRepository[SessionModel]):
             "role": user.role,
             "created_at": now,
             "expires_at": now + expire_seconds,
+            "auth_version": user.auth_version,
         }
 
         normalized = self._normalize_session(raw_session)

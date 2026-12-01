@@ -46,5 +46,33 @@ class OrderRepository(DynamoDBBaseRepository[OrderModel]):
     def update_status(self, order_id: str, status: str) -> bool:
         return self.update_field(order_id, "status", status)
 
+    def update_invoice_email_status(
+        self,
+        order_id: str,
+        email_status: str,
+        sent_at: int = 0,
+    ) -> bool:
+        try:
+            self.table.update_item(
+                Key={self.partition_key: order_id},
+                UpdateExpression=(
+                    "SET #email_status = :email_status, "
+                    "#sent_at = :sent_at"
+                ),
+                ConditionExpression="attribute_exists(#order_id)",
+                ExpressionAttributeNames={
+                    "#order_id": self.partition_key,
+                    "#email_status": "invoice_email_status",
+                    "#sent_at": "invoice_email_sent_at",
+                },
+                ExpressionAttributeValues={
+                    ":email_status": email_status,
+                    ":sent_at": sent_at,
+                },
+            )
+            return True
+        except ClientError:
+            return False
+
 
 order_repository = OrderRepository()

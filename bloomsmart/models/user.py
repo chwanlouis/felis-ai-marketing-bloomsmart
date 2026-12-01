@@ -27,6 +27,13 @@ class UserModel(BaseModel):
     role: UserRole = UserRole.CUSTOMER
     is_active: bool = True
     is_validated: bool = True
+    auth_version: int = 0
+    password_reset_token_hash: Optional[str] = None
+    password_reset_expires_at: Optional[int] = None
+    password_reset_requested_at: int = 0
+    email_verification_token_hash: Optional[str] = None
+    email_verification_expires_at: Optional[int] = None
+    email_verification_requested_at: int = 0
     created_at: int = 0
     last_login: int = 0
 
