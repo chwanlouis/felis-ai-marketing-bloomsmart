@@ -10,7 +10,7 @@
             {% endfor %}
         </select>
         <a id="product-export-link" class="btn btn-blue"
-           href="/product/exportPdf/all" onclick="downloadProductPdf(event, this)">下載 PDF</a>
+           href="/product/export-jobs/all" onclick="downloadProductPdf(event, this)">下載 PDF</a>
     </div>
 </div>
 
@@ -18,11 +18,21 @@
 function updateProductExportLink() {
     var selectedType = document.getElementById('product-export-type').value;
     document.getElementById('product-export-link').href =
-        '/product/exportPdf/' + encodeURIComponent(selectedType);
+        '/product/export-jobs/' + encodeURIComponent(selectedType);
 }
 
-function updateProductPdfButton(button, label) {
-    button.textContent = label;
+async function requestProductPdfJson(url, options) {
+    var response = await fetch(url, options);
+    var payload;
+    try {
+        payload = await response.json();
+    } catch (error) {
+        throw new Error('無法讀取 PDF 工作狀態。');
+    }
+    if (!response.ok) {
+        throw new Error(payload.detail || payload.error || 'PDF 生成失敗。');
+    }
+    return payload;
 }
 
 async function downloadProductPdf(event, button) {
@@ -33,29 +43,36 @@ async function downloadProductPdf(event, button) {
     button.classList.add('is-loading');
     button.setAttribute('aria-busy', 'true');
     button.setAttribute('aria-disabled', 'true');
-    updateProductPdfButton(button, '正在生成 PDF…');
+    button.textContent = '正在排隊…';
 
     try {
-        var response = await fetch(button.href, {
-            headers: { 'Accept': 'application/pdf' }
+        var job = await requestProductPdfJson(button.href, {
+            method: 'POST',
+            headers: { 'Accept': 'application/json' }
         });
-        if (!response.ok) {
-            throw new Error((await response.text()) || 'PDF 下載失敗。');
-        }
-        var contentType = response.headers.get('content-type') || '';
-        if (contentType.indexOf('application/pdf') === -1) {
-            throw new Error('伺服器沒有返回 PDF 檔案。');
-        }
-        var blob = await response.blob();
+        var statusUrl = '/product/export-jobs/status/' + encodeURIComponent(job.job_id);
+        var jobStatus;
+        do {
+            await new Promise(function(resolve) { setTimeout(resolve, 1500); });
+            jobStatus = await requestProductPdfJson(statusUrl, {
+                headers: { 'Accept': 'application/json' }
+            });
+            if (jobStatus.status === 'queued') {
+                button.textContent = 'PDF 排隊中…';
+            } else if (jobStatus.status === 'processing') {
+                button.textContent = '正在生成 PDF…';
+            } else if (jobStatus.status === 'failed') {
+                throw new Error(jobStatus.error || 'PDF 生成失敗。');
+            } else if (jobStatus.status !== 'completed') {
+                throw new Error('PDF 工作狀態無效。');
+            }
+        } while (jobStatus.status !== 'completed');
 
-        var downloadUrl = URL.createObjectURL(blob);
-        var download = document.createElement('a');
-        download.href = downloadUrl;
-        download.download = 'product-catalog.pdf';
-        document.body.appendChild(download);
-        download.click();
-        download.remove();
-        URL.revokeObjectURL(downloadUrl);
+        if (!jobStatus.download_url) {
+            throw new Error('PDF 已完成，但找不到下載連結。');
+        }
+        button.textContent = '正在下載 PDF…';
+        window.location.assign(jobStatus.download_url);
     } catch (error) {
         alert(error.message);
     } finally {

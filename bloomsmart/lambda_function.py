@@ -1,5 +1,6 @@
 import asyncio
 import os
+from typing import Any
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exception_handlers import http_exception_handler
 from fastapi.responses import JSONResponse, PlainTextResponse, RedirectResponse, Response
@@ -12,6 +13,7 @@ from routes.whatsapp import router as whatsapp_router
 from routes.shop import router as shop_router
 from routes.customers import router as customers_router
 from tools.logger import get_logger
+from services.product_pdf_jobs import handle_product_pdf_sqs_event
 
 
 logger = get_logger(__name__)
@@ -85,9 +87,18 @@ app.include_router(customers_router)
 handler = Mangum(app)
 
 
-def lambda_handler(event, context):
+def lambda_handler(event: dict[str, Any], context: Any) -> Any:
     """Event loop wrapper for Python 3.14+ compatibility"""
     logger.info("Lambda request received")
+    records = event.get("Records")
+    if (
+        isinstance(records, list)
+        and records
+        and isinstance(records[0], dict)
+        and records[0].get("eventSource") == "aws:sqs"
+    ):
+        return handle_product_pdf_sqs_event(event)
+
     try:
         loop = asyncio.get_event_loop()
         if loop.is_closed():

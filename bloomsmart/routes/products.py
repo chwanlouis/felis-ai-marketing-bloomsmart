@@ -11,6 +11,11 @@ from repository.product import product_repository
 from models.product import ProductType, ProductUnit, parse_product_types
 from tools.webpage import render_content_template, render_page
 from services.product_pdf import build_product_catalog_pdf
+from services.product_pdf_jobs import (
+    get_export_products,
+    get_product_pdf_job_status,
+    submit_product_pdf_job,
+)
 from tools.roles import ProductCatalogUser, ProductManager
 
 
@@ -93,15 +98,7 @@ def export_product_pdf(
     if selected_type != "all" and selected_type not in PRODUCT_TYPES:
         raise HTTPException(status_code=404, detail="Product type not found")
 
-    products = [
-        product
-        for product in product_repository.list_products()
-        if product.get("is_suspend") is not True
-        and (
-            selected_type == "all"
-            or selected_type in parse_product_types(product.get("product_type", ""))
-        )
-    ]
+    products = get_export_products(selected_type)
     pdf_content = build_product_catalog_pdf(products, selected_type)
     filename = f"product-catalog-{selected_type.replace(' ', '-')}.pdf"
     return StreamingResponse(
@@ -114,6 +111,49 @@ def export_product_pdf(
             ),
         },
     )
+
+
+@router.post("/product/export-jobs/{product_type:path}")
+def create_product_pdf_job(
+    current_user: ProductCatalogUser,
+    product_type: str,
+) -> JSONResponse:
+    selected_type = product_type.strip() or "all"
+    if selected_type != "all" and selected_type not in PRODUCT_TYPES:
+        raise HTTPException(status_code=404, detail="Product type not found")
+    try:
+        job_id = submit_product_pdf_job(selected_type, current_user.user_id)
+    except RuntimeError as exc:
+        logger.exception(
+            "Unable to submit product PDF job: user_id=%s",
+            current_user.user_id,
+        )
+        raise HTTPException(
+            status_code=503,
+            detail="Unable to start PDF generation. Please try again.",
+        ) from exc
+    return JSONResponse(
+        {"job_id": job_id, "status": "queued"},
+        status_code=status.HTTP_202_ACCEPTED,
+    )
+
+
+@router.get("/product/export-jobs/status/{job_id}")
+def product_pdf_job_status(
+    current_user: ProductCatalogUser,
+    job_id: str,
+) -> JSONResponse:
+    try:
+        job_status = get_product_pdf_job_status(job_id, current_user.user_id)
+    except RuntimeError as exc:
+        logger.exception("Unable to read product PDF job status: job_id=%s", job_id)
+        raise HTTPException(
+            status_code=503,
+            detail="Unable to read PDF job status. Please try again.",
+        ) from exc
+    if not job_status:
+        raise HTTPException(status_code=404, detail="PDF job not found")
+    return JSONResponse(job_status, headers={"Cache-Control": "no-store"})
 
 
 @router.post("/products/add")

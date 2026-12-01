@@ -35,3 +35,142 @@ jobs:
           aws lambda update-function-code \
             --function-name felis-ai-marketing-bloomsmart-crm-uat \
             --zip-file "fileb://$GITHUB_WORKSPACE/aws-lambda-bloomsmart.zip"
+
+      - name: Ensure product PDF SQS queues
+        id: product-pdf-queue
+        run: |
+          QUEUE_NAME=felis-ai-marketing-bloomsmart-product-pdf-jobs
+          DLQ_NAME="${QUEUE_NAME}-dlq"
+
+          DLQ_URL="$(aws sqs get-queue-url \
+            --queue-name "$DLQ_NAME" \
+            --query QueueUrl \
+            --output text 2>/dev/null || true)"
+          if [ -z "$DLQ_URL" ] || [ "$DLQ_URL" = "None" ]; then
+            DLQ_URL="$(aws sqs create-queue \
+              --queue-name "$DLQ_NAME" \
+              --attributes '{"MessageRetentionPeriod":"1209600"}' \
+              --query QueueUrl \
+              --output text)"
+          fi
+          DLQ_ARN="$(aws sqs get-queue-attributes \
+            --queue-url "$DLQ_URL" \
+            --attribute-names QueueArn \
+            --query 'Attributes.QueueArn' \
+            --output text)"
+
+          REDRIVE_POLICY="$(jq -nc \
+            --arg arn "$DLQ_ARN" \
+            '{deadLetterTargetArn:$arn,maxReceiveCount:"3"}')"
+          QUEUE_ATTRIBUTES="$(jq -nc \
+            --arg redrive "$REDRIVE_POLICY" \
+            '{VisibilityTimeout:"1800",RedrivePolicy:($redrive|tojson)}')"
+          QUEUE_URL="$(aws sqs get-queue-url \
+            --queue-name "$QUEUE_NAME" \
+            --query QueueUrl \
+            --output text 2>/dev/null || true)"
+          if [ -z "$QUEUE_URL" ] || [ "$QUEUE_URL" = "None" ]; then
+            QUEUE_URL="$(aws sqs create-queue \
+              --queue-name "$QUEUE_NAME" \
+              --attributes "$QUEUE_ATTRIBUTES" \
+              --query QueueUrl \
+              --output text)"
+          else
+            aws sqs set-queue-attributes \
+              --queue-url "$QUEUE_URL" \
+              --attributes "$QUEUE_ATTRIBUTES"
+          fi
+          QUEUE_ARN="$(aws sqs get-queue-attributes \
+            --queue-url "$QUEUE_URL" \
+            --attribute-names QueueArn \
+            --query 'Attributes.QueueArn' \
+            --output text)"
+          echo "queue_url=$QUEUE_URL" >> "$GITHUB_OUTPUT"
+          echo "queue_arn=$QUEUE_ARN" >> "$GITHUB_OUTPUT"
+
+      - name: Configure Lambda PDF job access
+        env:
+          PRODUCT_PDF_QUEUE_URL: ${{ steps.product-pdf-queue.outputs.queue_url }}
+          PRODUCT_PDF_QUEUE_ARN: ${{ steps.product-pdf-queue.outputs.queue_arn }}
+        run: |
+          FUNCTION_NAME=felis-ai-marketing-bloomsmart-crm-uat
+          aws lambda wait function-updated --function-name "$FUNCTION_NAME"
+
+          aws lambda get-function-configuration \
+            --function-name "$FUNCTION_NAME" \
+            --query 'Environment.Variables' \
+            --output json > current-environment.json
+          jq --arg queue_url "$PRODUCT_PDF_QUEUE_URL" \
+            '{Variables: ((. // {}) + {PRODUCT_PDF_QUEUE_URL:$queue_url})}' \
+            current-environment.json > updated-environment.json
+          aws lambda update-function-configuration \
+            --function-name "$FUNCTION_NAME" \
+            --timeout 300 \
+            --environment file://updated-environment.json
+          aws lambda wait function-updated --function-name "$FUNCTION_NAME"
+
+          FUNCTION_CONFIG="$(aws lambda get-function-configuration \
+            --function-name "$FUNCTION_NAME" \
+            --output json)"
+          ROLE_ARN="$(printf '%s' "$FUNCTION_CONFIG" | jq -r '.Role')"
+          ROLE_NAME="${ROLE_ARN##*/}"
+          S3_BUCKET="$(printf '%s' "$FUNCTION_CONFIG" |
+            jq -r '.Environment.Variables.S3_BUCKET_NAME // .Environment.Variables.AWS_S3_BUCKET_NAME // empty')"
+          if [ -z "$S3_BUCKET" ]; then
+            echo "S3_BUCKET_NAME or AWS_S3_BUCKET_NAME must be configured on the Lambda." >&2
+            exit 1
+          fi
+          jq -n \
+            --arg queue_arn "$PRODUCT_PDF_QUEUE_ARN" \
+            --arg bucket "$S3_BUCKET" \
+            '{
+              Version:"2012-10-17",
+              Statement:[
+                {
+                  Effect:"Allow",
+                  Action:[
+                    "sqs:GetQueueUrl",
+                    "sqs:SendMessage",
+                    "sqs:ReceiveMessage",
+                    "sqs:DeleteMessage",
+                    "sqs:GetQueueAttributes",
+                    "sqs:ChangeMessageVisibility"
+                  ],
+                  Resource:$queue_arn
+                },
+                {
+                  Effect:"Allow",
+                  Action:["s3:GetObject","s3:PutObject"],
+                  Resource:("arn:aws:s3:::" + $bucket + "/product-pdf-jobs/*")
+                }
+              ]
+            }' > product-pdf-job-policy.json
+          aws iam put-role-policy \
+            --role-name "$ROLE_NAME" \
+            --policy-name BloomsmartProductPdfJobs \
+            --policy-document file://product-pdf-job-policy.json
+
+          aws lambda wait function-updated --function-name "$FUNCTION_NAME"
+
+      - name: Configure product PDF queue worker
+        env:
+          PRODUCT_PDF_QUEUE_ARN: ${{ steps.product-pdf-queue.outputs.queue_arn }}
+        run: |
+          FUNCTION_NAME=felis-ai-marketing-bloomsmart-crm-uat
+          MAPPING_UUID="$(aws lambda list-event-source-mappings \
+            --function-name "$FUNCTION_NAME" \
+            --event-source-arn "$PRODUCT_PDF_QUEUE_ARN" \
+            --query 'EventSourceMappings[0].UUID' \
+            --output text)"
+          if [ -z "$MAPPING_UUID" ] || [ "$MAPPING_UUID" = "None" ]; then
+            aws lambda create-event-source-mapping \
+              --function-name "$FUNCTION_NAME" \
+              --event-source-arn "$PRODUCT_PDF_QUEUE_ARN" \
+              --batch-size 1 \
+              --function-response-types ReportBatchItemFailures
+          else
+            aws lambda update-event-source-mapping \
+              --uuid "$MAPPING_UUID" \
+              --batch-size 1 \
+              --function-response-types ReportBatchItemFailures
+          fi

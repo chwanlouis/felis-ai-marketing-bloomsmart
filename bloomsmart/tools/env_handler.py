@@ -18,6 +18,7 @@ class EnvironmentHandler:
         self.BREVO_SMTP_KEY = os.getenv("BREVO_SMTP_KEY", "")
         self.BREVO_SENDER_EMAIL = os.getenv("BREVO_SENDER_EMAIL", "")
         self.BREVO_SENDER_NAME = os.getenv("BREVO_SENDER_NAME", "BloomSmart")
+        self.PRODUCT_PDF_QUEUE_URL = os.getenv("PRODUCT_PDF_QUEUE_URL", "")
 
 
 environment_handler = EnvironmentHandler()
