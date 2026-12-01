@@ -19,11 +19,17 @@ _JINJA_ENVIRONMENT = Environment(
 APP_ICON_URL = "https://aws-felis-ai-marketing-bloomsmart.s3.ap-southeast-2.amazonaws.com/static/felis_icon.jpeg"
 
 
-def get_login_html(error_msg: str = "") -> str:
+def get_login_html(error_msg: str = "", success_msg: str = "") -> str:
     error_block = f'<div class="error-msg">{error_msg}</div>' if error_msg else ""
+    success_block = (
+        f'<div class="success-msg">{escape(success_msg)}</div>'
+        if success_msg
+        else ""
+    )
     return _render_template(
         "login.html",
         error_block=error_block,
+        success_block=success_block,
     )
 
 

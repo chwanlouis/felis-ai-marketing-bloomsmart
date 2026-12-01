@@ -128,6 +128,30 @@ def test_root_opens_public_shop_and_login_has_its_own_route() -> None:
     assert "登入 Felis AI" in login_response.text
 
 
+def test_successful_registration_shows_confirmation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(user_repository, "create_user", lambda **_kwargs: _customer_user())
+
+    with TestClient(app) as client:
+        registration_response = client.post(
+            "/register",
+            data={
+                "username": "new-customer",
+                "email": "new-customer@example.com",
+                "password": "valid-password",
+                "phone_number": "61234567",
+            },
+            follow_redirects=False,
+        )
+        login_response = client.get(registration_response.headers["location"])
+
+    assert registration_response.status_code == 303
+    assert registration_response.headers["location"] == "/login?registered=1"
+    assert "success-msg" in login_response.text
+    assert "註冊成功" in login_response.text
+
+
 def test_api_authentication_failure_remains_401() -> None:
     with TestClient(app) as client:
         response = client.get("/products", headers={"accept": "application/json"})

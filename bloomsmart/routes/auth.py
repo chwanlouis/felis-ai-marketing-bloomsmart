@@ -70,7 +70,11 @@ def public_home() -> RedirectResponse:
 
 
 @router.get("/login", response_class=HTMLResponse)
-def login_page(error: str = Query(default=""), session: str = Cookie(default=None)):
+def login_page(
+    error: str = Query(default=""),
+    registered: str = Query(default=""),
+    session: str = Cookie(default=None),
+):
     if session:
         active_session = session_repository.get_valid_session(session)
         if active_session:
@@ -83,7 +87,15 @@ def login_page(error: str = Query(default=""), session: str = Cookie(default=Non
         "session": "無法建立登入工作階段，請稍後再試。",
         "cart": "購物車無法同步，請保留購物車資料並重新登入。",
     }
-    return get_login_html(error_msg=messages.get(error, ""))
+    success_message = (
+        "註冊成功，請使用新帳戶登入。"
+        if registered == "1" and not error
+        else ""
+    )
+    return get_login_html(
+        error_msg=messages.get(error, ""),
+        success_msg=success_message,
+    )
 
 
 @router.post("/login")
@@ -196,7 +208,7 @@ def register_user(
             detail="Username, email, or WhatsApp number already registered or invalid.",
         )
 
-    return _redirect("/login")
+    return _redirect("/login", registered="1")
 
 
 @router.get("/logout")
