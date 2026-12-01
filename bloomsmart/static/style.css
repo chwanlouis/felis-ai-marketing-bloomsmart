@@ -130,7 +130,20 @@
     text-align: left;
 }
 
+.customer-phone-form,
+.customer-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.customer-phone-form input {
+    min-width: 115px;
+    padding: 6px;
+}
+
 .customer-status-active,
+.customer-status-pending,
 .customer-status-inactive {
     display: inline-block;
     padding: 3px 8px;
@@ -146,6 +159,11 @@
 .customer-status-inactive {
     color: #fca5a5;
     background: rgba(239, 68, 68, 0.15);
+}
+
+.customer-status-pending {
+    color: #fcd34d;
+    background: rgba(245, 158, 11, 0.15);
 }
 
 body {

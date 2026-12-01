@@ -1,20 +1,15 @@
 import urllib.parse
-from typing import Annotated
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Query, status
 from fastapi.responses import HTMLResponse, RedirectResponse
 from repository.product import product_repository
 from tools.webpage import render_content_template, render_page
 from tools.logger import get_logger
-from models.user import UserModel
 from models.product import parse_product_types
-from tools.permissions import Permission, PermissionChecker
+from tools.roles import WhatsAppUser
+
 
 router = APIRouter()
 logger = get_logger(__name__)
-WhatsAppUser = Annotated[
-    UserModel,
-    Depends(PermissionChecker(Permission.WHATSAPP_READ)),
-]
 
 
 @router.get("/whatsapp", response_class=HTMLResponse)

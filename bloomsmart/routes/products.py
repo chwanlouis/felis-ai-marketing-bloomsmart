@@ -1,34 +1,23 @@
 import json
 import uuid
 from io import BytesIO
-from typing import Annotated, List
+from typing import List
 from urllib.parse import quote
-from fastapi import APIRouter, Depends, Form, UploadFile, File, Query, HTTPException, Request, status
+from fastapi import APIRouter, Form, UploadFile, File, Query, HTTPException, Request, status
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
 from tools.s3_client import upload_photo_to_s3
 from tools.logger import get_logger
 from repository.product import product_repository
 from models.product import ProductType, ProductUnit, parse_product_types
 from tools.webpage import render_content_template, render_page
-from models.user import UserModel
-from tools.permissions import Permission, PermissionChecker
 from services.product_pdf import build_product_catalog_pdf
+from tools.roles import ProductCatalogUser, ProductManager
 
 
 router = APIRouter()
 logger = get_logger(__name__)
-
 PRODUCT_TYPES = [product_type.value for product_type in ProductType]
-
 UNITS = [product_unit.value for product_unit in ProductUnit]
-ProductCatalogUser = Annotated[
-    UserModel,
-    Depends(PermissionChecker(Permission.PRODUCT_READ)),
-]
-ProductManager = Annotated[
-    UserModel,
-    Depends(PermissionChecker(Permission.PRODUCT_UPDATE)),
-]
 
 
 @router.get("/products", response_class=HTMLResponse)

@@ -1,8 +1,7 @@
 from urllib.parse import urlencode
 from enum import StrEnum
 from botocore.exceptions import BotoCoreError, ClientError
-from typing import Annotated
-from fastapi import APIRouter, Cookie, Depends, Form, HTTPException, Query, status
+from fastapi import APIRouter, Cookie, Form, HTTPException, Query, status
 from fastapi.responses import HTMLResponse, RedirectResponse
 from pydantic import ValidationError
 
@@ -13,9 +12,9 @@ from tools.webpage import (
     get_registration_html,
 )
 from models.auth import EmailLoginRequest, SetPasswordRequest
-from models.user import UserModel, UserRole
+from models.user import UserModel
 from tools.logger import get_logger
-from tools.permissions import get_current_user
+from tools.roles import AuthenticatedUser
 from services.cart_service import merge_guest_cart
 
 
@@ -78,17 +77,20 @@ def login_page(
     if session:
         active_session = session_repository.get_valid_session(session)
         if active_session:
-            return RedirectResponse(
-                url=_landing_url(),
-                status_code=status.HTTP_303_SEE_OTHER,
-            )
+            user = user_repository.get_user_by_id(active_session.user_id)
+            if user and user.is_active and user.is_validated:
+                return RedirectResponse(
+                    url=_landing_url(),
+                    status_code=status.HTTP_303_SEE_OTHER,
+                )
+            session_repository.delete_session(active_session.session_id)
     messages = {
         "1": "帳號、電郵地址、手機號碼或密碼錯誤，請重新再試。",
         "session": "無法建立登入工作階段，請稍後再試。",
         "cart": "購物車無法同步，請保留購物車資料並重新登入。",
     }
     success_message = (
-        "註冊成功，請使用新帳戶登入。"
+        "註冊成功，帳戶需經管理員驗證後才可登入。"
         if registered == "1" and not error
         else ""
     )
@@ -116,7 +118,7 @@ def handle_login(
 @router.post("/login/email")
 def handle_email_login(payload: EmailLoginRequest):
     user = user_repository.get_by_email(payload.email)
-    if not user or not user.is_active:
+    if not user or not user.is_active or not user.is_validated:
         raise HTTPException(status_code=401, detail="Invalid email or password")
     stored_hash = user.password_hash
     if not stored_hash or not user_repository.verify_credentials(user.username, payload.password):
@@ -127,7 +129,7 @@ def handle_email_login(payload: EmailLoginRequest):
 @router.post("/set-password")
 def handle_set_password(
     payload: SetPasswordRequest,
-    current_user: Annotated[UserModel, Depends(get_current_user)],
+    current_user: AuthenticatedUser,
 ):
     if current_user.user_id != payload.user_id:
         raise HTTPException(status_code=401, detail="Authenticated session required")

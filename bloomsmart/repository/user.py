@@ -1,7 +1,7 @@
 import re
 import time
 import uuid
-from typing import Any, List, Optional
+from typing import Any, List, Literal, Optional
 
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHash, VerificationError, VerifyMismatchError
@@ -94,6 +94,8 @@ class UserRepository(DynamoDBBaseRepository[UserModel]):
         normalized = phone_number.strip()
         if re.fullmatch(r"\d{8}", normalized):
             return f"+852{normalized}"
+        if re.fullmatch(r"\+852\d{8}", normalized):
+            return normalized
         return ""
 
     def create_user(
@@ -127,6 +129,7 @@ class UserRepository(DynamoDBBaseRepository[UserModel]):
                 "password_hash": hash_password(password),
                 "role": role_enum.value,
                 "is_active": True,
+                "is_validated": False,
                 "created_at": int(time.time()),
             }
         )
@@ -166,7 +169,7 @@ class UserRepository(DynamoDBBaseRepository[UserModel]):
 
     def verify_credentials(self, username: str, password: str) -> Optional[UserModel]:
         user = self.get_by_username(username)
-        if not user or not user.is_active:
+        if not user or not user.is_active or not user.is_validated:
             return None
         if verify_password(password, user.password_hash or ""):
             self.update_login_timestamp(user.user_id)
@@ -192,6 +195,14 @@ class UserRepository(DynamoDBBaseRepository[UserModel]):
             logger.warning(
                 "Login failed: reason=identifier_not_found identifier_type=%s",
                 identifier_type,
+            )
+            return None
+
+        if not user.is_validated:
+            logger.warning(
+                "Login failed: reason=user_not_validated identifier_type=%s user_id=%s",
+                identifier_type,
+                user.user_id,
             )
             return None
 
@@ -229,6 +240,43 @@ class UserRepository(DynamoDBBaseRepository[UserModel]):
 
     def update_login_timestamp(self, user_id: str) -> bool:
         return self._update_user(user_id, last_login=int(time.time()))
+
+    def update_phone_number(
+        self,
+        user_id: str,
+        phone_number: str,
+    ) -> Literal[
+        "invalid",
+        "not_found",
+        "duplicate",
+        "updated",
+        "updated_revalidate",
+        "failed",
+    ]:
+        normalized_phone = self.normalize_phone_number(phone_number)
+        if not normalized_phone:
+            return "invalid"
+
+        user = self.get_user_by_id(user_id)
+        if not user:
+            return "not_found"
+
+        existing_user = self.get_by_phone_number(normalized_phone)
+        if existing_user and existing_user.user_id != user_id:
+            return "duplicate"
+
+        changes: dict[str, object] = {"phone_number": normalized_phone}
+        if user.phone_number != normalized_phone:
+            changes["is_validated"] = False
+        if not self._update_user(user_id, **changes):
+            return "failed"
+        return "updated_revalidate" if "is_validated" in changes else "updated"
+
+    def update_validation_status(self, user_id: str, is_validated: bool) -> bool:
+        return self._update_user(user_id, is_validated=is_validated)
+
+    def update_active_status(self, user_id: str, is_active: bool) -> bool:
+        return self._update_user(user_id, is_active=is_active)
 
     def list_users(self) -> List[UserModel]:
         return list(self.scan_all())

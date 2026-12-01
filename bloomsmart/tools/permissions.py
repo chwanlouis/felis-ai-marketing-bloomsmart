@@ -24,6 +24,7 @@ class Permission(StrEnum):
     PRODUCT_UPDATE = "products:update"
     PRODUCT_DELETE = "products:delete"
     CUSTOMER_READ = "customers:read"
+    CUSTOMER_UPDATE = "customers:update"
     WHATSAPP_READ = "whatsapp:read"
 
 
@@ -41,6 +42,7 @@ ADMIN_PERMISSIONS = frozenset({
     Permission.PRODUCT_UPDATE,
     Permission.PRODUCT_DELETE,
     Permission.CUSTOMER_READ,
+    Permission.CUSTOMER_UPDATE,
     Permission.WHATSAPP_READ,
 })
 
@@ -88,7 +90,7 @@ def get_current_user(
     current_session: Annotated[SessionModel, Depends(get_current_session)],
 ) -> UserModel:
     user = user_repository.get_user_by_id(current_session.user_id)
-    if not user or not user.is_active:
+    if not user or not user.is_active or not user.is_validated:
         session_repository.delete_session(current_session.session_id)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -100,16 +102,31 @@ def get_current_user(
 
 class PermissionChecker:
 
-    def __init__(self, permission: Permission):
-        self.permission = permission
+    def __init__(self, *permissions: Permission) -> None:
+        if not permissions:
+            raise ValueError("At least one permission is required")
+        self.permissions = permissions
 
     def __call__(
         self,
         current_user: Annotated[UserModel, Depends(get_current_user)],
     ) -> UserModel:
-        if not has_permission(current_user, self.permission):
+        missing_permissions = [
+            permission
+            for permission in self.permissions
+            if not has_permission(current_user, permission)
+        ]
+        if missing_permissions:
+            permission_label = (
+                "Missing permission"
+                if len(missing_permissions) == 1
+                else "Missing permissions"
+            )
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail=f"Missing permission: {self.permission.value}",
+                detail=(
+                    f"{permission_label}: "
+                    + ", ".join(permission.value for permission in missing_permissions)
+                ),
             )
         return current_user

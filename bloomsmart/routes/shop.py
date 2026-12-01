@@ -1,10 +1,8 @@
 import time
 import uuid
 from decimal import Decimal
-
 from fastapi import APIRouter, Cookie, Form, HTTPException, status
 from fastapi.responses import HTMLResponse, RedirectResponse
-
 from models.order import OrderModel
 from repository.order import order_repository
 from repository.product import product_repository
@@ -46,7 +44,7 @@ def _get_active_session(session_id: str | None):
     if not session:
         return None, None
     user = user_repository.get_user_by_id(session.user_id)
-    if not user or not user.is_active:
+    if not user or not user.is_active or not user.is_validated:
         session_repository.delete_session(session.session_id)
         return None, None
     return session, user
@@ -159,7 +157,11 @@ def cart_page(session: str = Cookie(default=None)) -> HTMLResponse:
         customer_options = [
             customer
             for customer in user_repository.list_users()
-            if customer.is_active and customer.role == Role.CUSTOMER.value
+            if (
+                customer.is_active
+                and customer.is_validated
+                and customer.role == Role.CUSTOMER.value
+            )
         ]
     line_views = [
         {
@@ -248,6 +250,7 @@ def checkout(
         if (
             not target_user
             or not target_user.is_active
+            or not target_user.is_validated
             or target_user.role != Role.CUSTOMER.value
         ):
             raise HTTPException(status_code=400, detail="A valid customer is required")

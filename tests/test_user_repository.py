@@ -29,7 +29,10 @@ class FakeTable:
         values = kwargs["ExpressionAttributeValues"]
         names = kwargs["ExpressionAttributeNames"]
         key = kwargs["Key"]["user_id"]
-        self.items[key].update({names[name]: value for name, value in ((name, value) for name, value in values.items())})
+        self.items[key].update({
+            names[f"#{name.lstrip(':')}"]: value
+            for name, value in values.items()
+        })
 
 
 class FakeResource:
@@ -69,3 +72,34 @@ def test_update_revalidates_merged_user_before_write():
 
     with pytest.raises(ValidationError):
         repository.update_google_credentials("u1", "", clear_password=True)
+
+
+def test_new_registrations_require_admin_validation():
+    repository = UserRepository(dynamodb_resource=FakeResource())
+    user = repository.create_user(
+        username="new-customer",
+        phone_number="61234567",
+        password="valid-password",
+    )
+
+    assert user is not None
+    assert not user.is_validated
+    assert repository.verify_identifier_password("new-customer", "valid-password") is None
+    assert repository.update_validation_status(user.user_id, True)
+    assert repository.verify_identifier_password("new-customer", "valid-password") is not None
+
+
+def test_changing_customer_phone_requires_revalidation():
+    repository = UserRepository(dynamodb_resource=FakeResource())
+    user = repository.create_user(
+        username="new-customer",
+        phone_number="61234567",
+        password="valid-password",
+    )
+    assert user is not None
+    assert repository.update_validation_status(user.user_id, True)
+
+    result = repository.update_phone_number(user.user_id, "69876543")
+
+    assert result == "updated_revalidate"
+    assert repository.get_user_by_id(user.user_id).is_validated is False

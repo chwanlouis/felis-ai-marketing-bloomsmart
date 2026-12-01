@@ -26,6 +26,7 @@ class UserModel(BaseModel):
     is_email_verified: bool = False
     role: UserRole = UserRole.CUSTOMER
     is_active: bool = True
+    is_validated: bool = True
     created_at: int = 0
     last_login: int = 0
 

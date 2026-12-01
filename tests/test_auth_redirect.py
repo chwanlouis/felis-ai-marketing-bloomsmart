@@ -152,6 +152,68 @@ def test_successful_registration_shows_confirmation(
     assert "註冊成功" in login_response.text
 
 
+def test_admin_can_manage_customer_validation_suspension_and_phone(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    admin = UserModel(
+        user_id="admin-1",
+        username="admin",
+        password_hash="test-hash",
+        role="admin",
+    )
+    customer = UserModel(
+        user_id="customer-2",
+        username="pending-customer",
+        phone_number="+85261234567",
+        is_validated=False,
+    )
+    monkeypatch.setattr(user_repository, "list_users", lambda: [customer])
+    monkeypatch.setattr(
+        user_repository,
+        "get_user_by_id",
+        lambda user_id: customer if user_id == customer.user_id else None,
+    )
+    monkeypatch.setattr(
+        user_repository,
+        "update_validation_status",
+        lambda _user_id, value: setattr(customer, "is_validated", value) or True,
+    )
+    monkeypatch.setattr(
+        user_repository,
+        "update_active_status",
+        lambda _user_id, value: setattr(customer, "is_active", value) or True,
+    )
+
+    def update_phone(_user_id: str, phone_number: str) -> str:
+        customer.phone_number = f"+852{phone_number}"
+        customer.is_validated = False
+        return "updated_revalidate"
+
+    monkeypatch.setattr(user_repository, "update_phone_number", update_phone)
+    app.dependency_overrides[get_current_user] = lambda: admin
+    try:
+        with TestClient(app) as client:
+            page = client.get("/customers")
+            validated = client.post("/customers/customer-2/validate", follow_redirects=False)
+            suspended = client.post("/customers/customer-2/suspend", follow_redirects=False)
+            activated = client.post("/customers/customer-2/activate", follow_redirects=False)
+            phone_updated = client.post(
+                "/customers/customer-2/phone",
+                data={"phone_number": "69876543"},
+                follow_redirects=False,
+            )
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)
+
+    assert "待驗證" in page.text
+    assert validated.headers["location"] == "/customers?notice=validated"
+    assert suspended.headers["location"] == "/customers?notice=suspended"
+    assert activated.headers["location"] == "/customers?notice=activated"
+    assert phone_updated.headers["location"] == "/customers?notice=phone_updated_revalidate"
+    assert customer.phone_number == "+85269876543"
+    assert not customer.is_validated
+
+
 def test_api_authentication_failure_remains_401() -> None:
     with TestClient(app) as client:
         response = client.get("/products", headers={"accept": "application/json"})
