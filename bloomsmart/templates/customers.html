@@ -41,21 +41,35 @@
             <tr class="customer-row"
                 data-search="{{ customer.username }} {{ customer.email }} {{ customer.phone_number }} {{ customer.user_id }}">
                 <td>{{ customer.username }}</td>
-                <td>{{ customer.email or "—" }}</td>
                 <td>
-                    <form method="post" action="/customers/{{ customer.user_id }}/phone"
-                          class="customer-phone-form">
-                        <input type="tel" name="phone_number" value="{{ customer.phone_input }}"
+                    <form id="customer-contact-{{ customer.user_id }}" method="post"
+                          action="/customers/{{ customer.user_id }}/contact"></form>
+                    <input type="email" name="email" value="{{ customer.email }}"
+                           form="customer-contact-{{ customer.user_id }}"
+                           class="customer-contact-input" aria-label="電郵地址">
+                </td>
+                <td>
+                    <input type="tel" name="phone_number" value="{{ customer.phone_input }}"
+                               form="customer-contact-{{ customer.user_id }}"
+                               class="customer-contact-input"
                                pattern="[0-9]{8}" maxlength="8" minlength="8"
                                inputmode="numeric" required aria-label="WhatsApp 電話號碼">
-                        <button type="submit" class="btn btn-sm btn-blue">更新</button>
-                    </form>
+                    <button type="submit" form="customer-contact-{{ customer.user_id }}"
+                            class="btn btn-sm btn-blue">更新</button>
                 </td>
                 <td>
                     {% if customer.is_validated %}
-                    <span class="customer-status-active">已驗證</span>
+                    <span class="customer-status-active">管理員已驗證</span>
                     {% else %}
-                    <span class="customer-status-pending">待驗證</span>
+                    <span class="customer-status-pending">待管理員驗證</span>
+                    {% endif %}
+                    {% if customer.email %}
+                    <br>
+                    {% if customer.is_email_verified %}
+                    <span class="customer-status-active">電郵已驗證</span>
+                    {% else %}
+                    <span class="customer-status-pending">電郵待驗證</span>
+                    {% endif %}
                     {% endif %}
                 </td>
                 <td>
@@ -72,6 +86,14 @@
                             <button type="submit" class="btn btn-sm btn-green">驗證</button>
                         </form>
                         {% endif %}
+                        <form method="post"
+                              action="/customers/{{ customer.user_id }}/password-reset-whatsapp"
+                              target="_blank">
+                            <button type="submit" class="btn btn-sm btn-blue"
+                                    title="開啟 WhatsApp 並預填連結，請確認後手動發送">
+                                WhatsApp 重設密碼
+                            </button>
+                        </form>
                         {% if customer.is_active %}
                         <form method="post" action="/customers/{{ customer.user_id }}/suspend">
                             <button type="submit" class="btn btn-sm btn-amber">停用</button>

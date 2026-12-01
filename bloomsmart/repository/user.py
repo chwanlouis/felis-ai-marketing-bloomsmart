@@ -99,10 +99,14 @@ class UserRepository(DynamoDBBaseRepository[UserModel]):
         expiry_field: str,
         requested_field: str,
         require_password_reset_eligibility: bool = False,
+        password_reset_admin_issued: bool | None = None,
     ) -> bool:
         condition = [
             "attribute_exists(#user_id)",
-            "(attribute_not_exists(#requested) OR #requested <= :threshold)",
+            (
+                f"(attribute_not_exists(#{requested_field}) OR "
+                f"#{requested_field} <= :threshold)"
+            ),
         ]
         expression_names = {
             "#user_id": self.partition_key,
@@ -120,23 +124,29 @@ class UserRepository(DynamoDBBaseRepository[UserModel]):
             condition.insert(
                 1,
                 "(attribute_not_exists(#is_active) OR #is_active = :true) AND "
-                "(attribute_not_exists(#is_validated) OR #is_validated = :true) AND "
-                "#is_email_verified = :true",
+                "(attribute_not_exists(#is_validated) OR #is_validated = :true)",
             )
             expression_names.update({
                 "#is_active": "is_active",
                 "#is_validated": "is_validated",
-                "#is_email_verified": "is_email_verified",
             })
             expression_values[":true"] = True
+            if not password_reset_admin_issued:
+                condition.insert(2, "#is_email_verified = :true")
+                expression_names["#is_email_verified"] = "is_email_verified"
+        update_expression = (
+            f"SET #{token_field} = :token, "
+            f"#{expiry_field} = :expires, "
+            f"#{requested_field} = :requested"
+        )
+        if password_reset_admin_issued is not None:
+            expression_names["#admin_issued"] = "password_reset_admin_issued"
+            expression_values[":admin_issued"] = password_reset_admin_issued
+            update_expression += ", #admin_issued = :admin_issued"
         try:
             self.table.update_item(
                 Key={self.partition_key: user_id},
-                UpdateExpression=(
-                    f"SET #{token_field} = :token, "
-                    f"#{expiry_field} = :expires, "
-                    f"#{requested_field} = :requested"
-                ),
+                UpdateExpression=update_expression,
                 ConditionExpression=" AND ".join(condition),
                 ExpressionAttributeNames=expression_names,
                 ExpressionAttributeValues=expression_values,
@@ -189,15 +199,49 @@ class UserRepository(DynamoDBBaseRepository[UserModel]):
             "password_reset_expires_at",
             "password_reset_requested_at",
             require_password_reset_eligibility=True,
+            password_reset_admin_issued=False,
+        )
+
+    def store_admin_password_reset_token(
+        self,
+        user_id: str,
+        token_hash: str,
+        expires_at: int,
+        requested_at: int,
+    ) -> bool:
+        return self._store_single_use_token(
+            user_id,
+            token_hash,
+            expires_at,
+            requested_at,
+            "password_reset_token_hash",
+            "password_reset_expires_at",
+            "password_reset_requested_at",
+            require_password_reset_eligibility=True,
+            password_reset_admin_issued=True,
         )
 
     def clear_password_reset_token(self, user_id: str, token_hash: str) -> bool:
-        return self._clear_single_use_token(
-            user_id,
-            token_hash,
-            "password_reset_token_hash",
-            "password_reset_expires_at",
-        )
+        try:
+            self.table.update_item(
+                Key={self.partition_key: user_id},
+                UpdateExpression=(
+                    "REMOVE #token_hash, #expires_at, #admin_issued"
+                ),
+                ConditionExpression="#token_hash = :token",
+                ExpressionAttributeNames={
+                    "#token_hash": "password_reset_token_hash",
+                    "#expires_at": "password_reset_expires_at",
+                    "#admin_issued": "password_reset_admin_issued",
+                },
+                ExpressionAttributeValues={":token": token_hash},
+            )
+            return True
+        except ClientError as exc:
+            if exc.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
+                return False
+            logger.exception("Unable to clear password reset token: user_id=%s", user_id)
+            raise RuntimeError("Unable to clear password reset token") from exc
 
     def consume_password_reset_token(
         self,
@@ -212,13 +256,13 @@ class UserRepository(DynamoDBBaseRepository[UserModel]):
                 UpdateExpression=(
                     "SET #password_hash = :password_hash, "
                     "#auth_version = if_not_exists(#auth_version, :zero) + :one "
-                    "REMOVE #token_hash, #expires_at"
+                    "REMOVE #token_hash, #expires_at, #admin_issued"
                 ),
                 ConditionExpression=(
                     "#token_hash = :token_hash AND #expires_at > :now AND "
                     "(attribute_not_exists(#is_active) OR #is_active = :true) AND "
                     "(attribute_not_exists(#is_validated) OR #is_validated = :true) AND "
-                    "#is_email_verified = :true"
+                    "(#is_email_verified = :true OR #admin_issued = :true)"
                 ),
                 ExpressionAttributeNames={
                     "#password_hash": "password_hash",
@@ -228,6 +272,7 @@ class UserRepository(DynamoDBBaseRepository[UserModel]):
                     "#is_active": "is_active",
                     "#is_validated": "is_validated",
                     "#is_email_verified": "is_email_verified",
+                    "#admin_issued": "password_reset_admin_issued",
                 },
                 ExpressionAttributeValues={
                     ":password_hash": password_hash,
@@ -485,6 +530,72 @@ class UserRepository(DynamoDBBaseRepository[UserModel]):
         if not self._update_user(user_id, **changes):
             return "failed"
         return "updated_revalidate" if "is_validated" in changes else "updated"
+
+    def update_customer_contact(
+        self,
+        user_id: str,
+        email: str,
+        phone_number: str,
+    ) -> Literal[
+        "invalid_email",
+        "duplicate_email",
+        "invalid_phone",
+        "duplicate_phone",
+        "not_found",
+        "updated",
+        "updated_revalidate",
+        "failed",
+    ]:
+        normalized_email = email.strip().lower()
+        if normalized_email and (
+            len(normalized_email) > 254
+            or not re.fullmatch(r"[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+", normalized_email)
+        ):
+            return "invalid_email"
+
+        normalized_phone = self.normalize_phone_number(phone_number)
+        if not normalized_phone:
+            return "invalid_phone"
+
+        user = self.get_user_by_id(user_id)
+        if not user:
+            return "not_found"
+
+        if normalized_email:
+            existing_email_user = self.get_by_email(normalized_email)
+            if existing_email_user and existing_email_user.user_id != user_id:
+                return "duplicate_email"
+
+        existing_phone_user = self.get_by_phone_number(normalized_phone)
+        if existing_phone_user and existing_phone_user.user_id != user_id:
+            return "duplicate_phone"
+
+        updated_email = normalized_email or None
+        email_changed = user.email != updated_email
+        phone_changed = user.phone_number != normalized_phone
+        if not email_changed and not phone_changed:
+            return "updated"
+
+        changes: dict[str, object] = {
+            "email": updated_email,
+            "phone_number": normalized_phone,
+            "auth_version": user.auth_version + 1,
+        }
+        if email_changed:
+            changes.update({
+                "is_email_verified": False,
+                "email_verification_token_hash": None,
+                "email_verification_expires_at": None,
+                "email_verification_requested_at": 0,
+                "password_reset_token_hash": None,
+                "password_reset_expires_at": None,
+                "password_reset_admin_issued": False,
+            })
+        if phone_changed:
+            changes["is_validated"] = False
+        if not self._update_user(user_id, **changes):
+            return "failed"
+        return "updated_revalidate" if phone_changed else "updated"
 
     def update_validation_status(self, user_id: str, is_validated: bool) -> bool:
         user = self.get_user_by_id(user_id)

@@ -26,7 +26,7 @@ from services.order_service import (
     update_final_weights,
     validate_status_transition,
 )
-from services.email import EmailDeliveryError, send_email
+from services.brevo import EmailDeliveryError, email_service
 from services.invoice_pdf import build_invoice_pdf
 router = APIRouter()
 logger = get_logger(__name__)
@@ -97,7 +97,7 @@ def _send_invoice(order_id: str) -> str:
 
     try:
         pdf = build_invoice_pdf(order, customer)
-        send_email(
+        email_service.send_email(
             customer.email,
             f"Bloomsmart 訂單發票 {order.order_id[:8]}",
             (

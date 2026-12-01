@@ -1,3 +1,4 @@
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from io import BytesIO
 from decimal import Decimal, InvalidOperation
 import logging
@@ -33,6 +34,8 @@ from tools.s3_client import s3_client
 _STATIC_PATH = Path(__file__).resolve().parents[1] / "static"
 _ICON_PATH = _STATIC_PATH / "bloomsmart_icon.png"
 _FONT_NAME = "STSong-Light"
+_IMAGE_FETCH_TIMEOUT_SECONDS = 3
+_MAX_IMAGE_FETCH_WORKERS = 8
 logger = logging.getLogger(__name__)
 pdfmetrics.registerFont(UnicodeCIDFont(_FONT_NAME))
 
@@ -68,16 +71,11 @@ def _header_footer(canvas: Any, document: Any) -> None:
     canvas.restoreState()
 
 
-def _product_image(
-    product: dict[str, Any],
-    width: float,
-    height: float,
-    placeholder_style: ParagraphStyle,
-) -> Flowable:
-    photo_url = str(product.get("photo_url", "") or "").split("|")[0].strip()
-    if not photo_url:
-        return Paragraph("暫無圖片", placeholder_style)
+def _product_photo_url(product: dict[str, Any]) -> str:
+    return str(product.get("photo_url", "") or "").split("|")[0].strip()
 
+
+def _fetch_product_image_data(photo_url: str) -> bytes | None:
     try:
         parsed_url = urlparse(photo_url)
         bucket_name = environment_handler.S3_BUCKET_NAME
@@ -88,8 +86,65 @@ def _product_image(
                 Key=unquote(parsed_url.path.lstrip("/")),
             )["Body"].read()
         else:
-            with urlopen(photo_url, timeout=3) as response:
+            with urlopen(photo_url, timeout=_IMAGE_FETCH_TIMEOUT_SECONDS) as response:
                 image_data = response.read()
+        if not image_data:
+            logger.warning("Product photo is empty: url=%s", photo_url)
+            return None
+        return image_data
+    except (
+        BotoCoreError,
+        ClientError,
+        HTTPError,
+        URLError,
+        OSError,
+        ValueError,
+    ) as exc:
+        logger.warning("Unable to load product photo: url=%s error=%s", photo_url, exc)
+        return None
+
+
+def _prefetch_product_images(
+    products: Sequence[dict[str, Any]],
+) -> dict[str, bytes]:
+    photo_urls = tuple(
+        dict.fromkeys(
+            photo_url
+            for product in products
+            if (photo_url := _product_photo_url(product))
+        )
+    )
+    if not photo_urls:
+        return {}
+
+    image_data_by_url: dict[str, bytes] = {}
+    with ThreadPoolExecutor(
+        max_workers=min(_MAX_IMAGE_FETCH_WORKERS, len(photo_urls)),
+        thread_name_prefix="product-pdf-image",
+    ) as executor:
+        futures = {
+            executor.submit(_fetch_product_image_data, photo_url): photo_url
+            for photo_url in photo_urls
+        }
+        for future in as_completed(futures):
+            photo_url = futures[future]
+            image_data = future.result()
+            if image_data is not None:
+                image_data_by_url[photo_url] = image_data
+    return image_data_by_url
+
+
+def _product_image(
+    photo_url: str,
+    image_data: bytes | None,
+    width: float,
+    height: float,
+    placeholder_style: ParagraphStyle,
+) -> Flowable:
+    if not photo_url or image_data is None:
+        return Paragraph("暫無圖片", placeholder_style)
+
+    try:
         image_reader = ImageReader(BytesIO(image_data))
         image_width, image_height = image_reader.getSize()
         scale = min(width / image_width, height / image_height)
@@ -107,7 +162,7 @@ def _product_image(
         OSError,
         ValueError,
     ) as exc:
-        logger.warning("Unable to load product photo: url=%s error=%s", photo_url, exc)
+        logger.warning("Unable to render product photo: url=%s error=%s", photo_url, exc)
         return Paragraph("暫無圖片", placeholder_style)
 
 
@@ -117,6 +172,7 @@ def build_product_catalog_pdf(
 ) -> bytes:
     if not _ICON_PATH.exists():
         raise FileNotFoundError(f"PDF icon file not found: {_ICON_PATH}")
+    image_data_by_url = _prefetch_product_images(products)
 
     buffer = BytesIO()
     document = SimpleDocTemplate(
@@ -201,6 +257,7 @@ def build_product_catalog_pdf(
     card_rows: list[list[Table]] = []
     current_row: list[Table] = []
     for product in products:
+        photo_url = _product_photo_url(product)
         try:
             price = f"{Decimal(str(product.get('price', 0))).quantize(Decimal('0.01')):.2f}"
         except (InvalidOperation, TypeError, ValueError):
@@ -213,7 +270,8 @@ def build_product_catalog_pdf(
         card_content: list[list[Flowable]] = [
             [
                 _product_image(
-                    product,
+                    photo_url,
+                    image_data_by_url.get(photo_url),
                     width=card_width - 12 * mm,
                     height=38 * mm,
                     placeholder_style=placeholder_style,

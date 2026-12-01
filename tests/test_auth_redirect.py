@@ -1,6 +1,7 @@
 from fastapi.testclient import TestClient
 import pytest
 
+import routes.customers as customers_routes
 from lambda_function import app
 from models.session import SessionModel
 from models.user import UserModel
@@ -205,7 +206,7 @@ def test_admin_can_manage_customer_validation_suspension_and_phone(
     finally:
         app.dependency_overrides.pop(get_current_user, None)
 
-    assert "待驗證" in page.text
+    assert "待管理員驗證" in page.text
     assert validated.headers["location"] == "/customers?notice=validated"
     assert suspended.headers["location"] == "/customers?notice=suspended"
     assert activated.headers["location"] == "/customers?notice=activated"
@@ -219,6 +220,66 @@ def test_api_authentication_failure_remains_401() -> None:
         response = client.get("/products", headers={"accept": "application/json"})
 
     assert response.status_code == 401
+
+
+def test_admin_contact_form_updates_email_and_phone(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    admin = UserModel(
+        user_id="admin-user",
+        username="admin",
+        password_hash="admin-hash",
+        role="admin",
+    )
+    customer = UserModel(
+        user_id="customer-3",
+        username="customer",
+        email="old@example.com",
+        phone_number="+85261234567",
+        password_hash="customer-hash",
+        is_email_verified=True,
+    )
+    updated_fields: list[tuple[str, str, str]] = []
+    verification_emails: list[str] = []
+
+    def update_contact(user_id: str, email: str, phone_number: str) -> str:
+        updated_fields.append((user_id, email, phone_number))
+        customer.email = email.lower()
+        customer.phone_number = f"+852{phone_number}"
+        customer.is_email_verified = False
+        customer.is_validated = False
+        return "updated_revalidate"
+
+    monkeypatch.setattr(
+        user_repository,
+        "get_user_by_id",
+        lambda user_id: customer if user_id == customer.user_id else None,
+    )
+    monkeypatch.setattr(user_repository, "update_customer_contact", update_contact)
+    monkeypatch.setattr(
+        customers_routes,
+        "issue_email_verification",
+        lambda user: verification_emails.append(user.email or "") or True,
+    )
+    app.dependency_overrides[get_current_user] = lambda: admin
+    try:
+        with TestClient(app) as client:
+            response = client.post(
+                f"/customers/{customer.user_id}/contact",
+                data={
+                    "email": "new@example.com",
+                    "phone_number": "69876543",
+                },
+                follow_redirects=False,
+            )
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)
+
+    assert response.headers["location"] == (
+        "/customers?notice=email_verification_sent_revalidate"
+    )
+    assert updated_fields == [(customer.user_id, "new@example.com", "69876543")]
+    assert verification_emails == ["new@example.com"]
 
 
 def test_forbidden_pages_redirect_to_shop() -> None:

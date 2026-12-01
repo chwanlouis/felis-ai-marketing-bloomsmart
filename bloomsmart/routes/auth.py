@@ -25,7 +25,7 @@ from models.user import UserModel
 from tools.logger import get_logger
 from tools.roles import AuthenticatedUser
 from services.cart_service import merge_guest_cart
-from services.email import EmailDeliveryError, send_email
+from services.brevo import EmailDeliveryError, email_service
 from tools.env_handler import environment_handler
 
 
@@ -57,35 +57,81 @@ def _token_user_id(token: str) -> str | None:
 def _base_url() -> str:
     configured = environment_handler.PUBLIC_BASE_URL.strip().rstrip("/")
     parsed = urlsplit(configured)
+    is_https_origin = parsed.scheme == "https" and bool(parsed.netloc)
+    is_local_http_origin = (
+        parsed.scheme == "http"
+        and parsed.hostname in {"localhost", "127.0.0.1", "::1"}
+    )
     if (
-        parsed.scheme != "https"
+        not (is_https_origin or is_local_http_origin)
         or not parsed.netloc
         or parsed.username
         or parsed.password
         or parsed.path
         or parsed.query
         or parsed.fragment
+        or (
+            parsed.port is not None
+            and not 1 <= parsed.port <= 65535
+        )
     ):
         raise RuntimeError("PUBLIC_BASE_URL must be a canonical HTTPS origin")
     return configured
 
 
-def _issue_password_reset_email(user: UserModel) -> bool:
-    if not user.email:
-        return False
+def _create_password_reset_link(
+    user: UserModel,
+    *,
+    admin_issued: bool = False,
+) -> tuple[str, str] | None:
+    if (
+        not user.is_active
+        or not user.is_validated
+        or (not admin_issued and (not user.email or not user.is_email_verified))
+    ):
+        return None
     token = _new_token(user.user_id)
     token_hash = _token_hash(token)
     now = int(time.time())
+    stored = False
     try:
-        if not user_repository.store_password_reset_token(
-            user.user_id,
-            token_hash,
-            now + PASSWORD_RESET_TTL_SECONDS,
-            now,
-        ):
-            return False
-        link = f"{_base_url()}/reset-password?token={token}"
-        send_email(
+        store_token = (
+            user_repository.store_admin_password_reset_token
+            if admin_issued
+            else user_repository.store_password_reset_token
+        )
+        if not store_token(user.user_id, token_hash, now + PASSWORD_RESET_TTL_SECONDS, now):
+            return None
+        stored = True
+        return f"{_base_url()}/reset-password?token={token}", token_hash
+    except (RuntimeError, ValueError):
+        logger.exception("Password reset URL could not be issued: user_id=%s", user.user_id)
+        if stored:
+            try:
+                user_repository.clear_password_reset_token(user.user_id, token_hash)
+            except RuntimeError:
+                logger.exception("Password reset token cleanup failed: user_id=%s", user.user_id)
+        return None
+
+
+def create_password_reset_url(
+    user: UserModel,
+    *,
+    admin_issued: bool = False,
+) -> str | None:
+    issued = _create_password_reset_link(user, admin_issued=admin_issued)
+    return issued[0] if issued else None
+
+
+def _issue_password_reset_email(user: UserModel) -> bool:
+    if not user.email or not user.is_email_verified:
+        return False
+    issued = _create_password_reset_link(user)
+    if not issued:
+        return False
+    link, token_hash = issued
+    try:
+        email_service.send_email(
             user.email,
             "重設 Bloomsmart 密碼",
             f"請使用以下連結重設密碼（30 分鐘內有效）：\n{link}\n\n"
@@ -106,7 +152,7 @@ def _issue_password_reset_email(user: UserModel) -> bool:
         return False
 
 
-def _issue_email_verification(user: UserModel) -> bool:
+def issue_email_verification(user: UserModel) -> bool:
     if not user.email or user.is_email_verified:
         return False
     token = _new_token(user.user_id)
@@ -121,7 +167,7 @@ def _issue_email_verification(user: UserModel) -> bool:
         ):
             return False
         link = f"{_base_url()}/verify-email/{token}"
-        send_email(
+        email_service.send_email(
             user.email,
             "驗證 Bloomsmart 電郵地址",
             f"請在 24 小時內開啟以下連結並確認電郵地址：\n{link}",
@@ -148,8 +194,7 @@ def _valid_password_reset_user(token: str) -> tuple[UserModel, str] | None:
     token_hash = _token_hash(token)
     if (
         not user
-        or not user.email
-        or not user.is_email_verified
+        or (not user.is_email_verified and not user.password_reset_admin_issued)
         or not user.is_active
         or not user.is_validated
         or not user.password_reset_token_hash
@@ -426,7 +471,7 @@ def resend_email_verification(
 ) -> RedirectResponse:
     user = user_repository.get_by_email(email)
     if user:
-        _issue_email_verification(user)
+        issue_email_verification(user)
     return _redirect("/email-verification", sent="1")
 
 
@@ -497,7 +542,7 @@ def register_user(
         )
 
     if user.email:
-        _issue_email_verification(user)
+        issue_email_verification(user)
     return _redirect("/login", registered="1")
 
 

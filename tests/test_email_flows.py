@@ -1,6 +1,5 @@
 from decimal import Decimal
-from email import policy
-from email.parser import BytesParser
+from urllib.parse import parse_qs, urlsplit
 
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
@@ -11,11 +10,10 @@ import routes.shop as shop_routes
 from lambda_function import app
 from models.order import OrderModel
 from models.session import SessionModel
-from models.user import UserModel
+from models.user import UserModel, UserRole
 from repository.order import order_repository
 from repository.session import session_repository
 from repository.user import user_repository, verify_password
-from services import email as email_service
 from services.invoice_pdf import build_invoice_pdf
 from tools.permissions import get_current_user
 
@@ -48,7 +46,7 @@ def test_password_reset_email_and_single_use_reset(
 
     monkeypatch.setattr(user_repository, "store_password_reset_token", store_reset_token)
     monkeypatch.setattr(
-        auth_routes,
+        auth_routes.email_service,
         "send_email",
         lambda *args, **kwargs: sent_emails.append((args, kwargs)),
     )
@@ -97,6 +95,126 @@ def test_password_reset_email_and_single_use_reset(
     assert verify_password("a-new-password", consumed[0][3])
 
 
+def test_admin_generates_whatsapp_password_reset_link(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    customer = UserModel(
+        user_id="whatsapp-reset-user",
+        username="customer",
+        phone_number="+85261234567",
+        password_hash="old-hash",
+        is_email_verified=False,
+        is_validated=True,
+    )
+    admin = UserModel(
+        user_id="admin-user",
+        username="admin",
+        password_hash="admin-hash",
+        role=UserRole.ADMIN,
+    )
+    monkeypatch.setattr(
+        auth_routes.environment_handler,
+        "PUBLIC_BASE_URL",
+        "https://shop.example",
+    )
+    monkeypatch.setattr(user_repository, "list_users", lambda: [customer])
+    monkeypatch.setattr(
+        user_repository,
+        "get_user_by_id",
+        lambda user_id: customer if user_id == customer.user_id else None,
+    )
+
+    def store_admin_token(
+        user_id: str,
+        token_hash: str,
+        expires_at: int,
+        requested_at: int,
+    ) -> bool:
+        customer.password_reset_token_hash = token_hash
+        customer.password_reset_expires_at = expires_at
+        customer.password_reset_requested_at = requested_at
+        customer.password_reset_admin_issued = True
+        return user_id == customer.user_id
+
+    monkeypatch.setattr(
+        user_repository,
+        "store_admin_password_reset_token",
+        store_admin_token,
+    )
+    consumed: list[tuple[str, str, int, str]] = []
+
+    def consume_admin_token(
+        user_id: str,
+        token_hash: str,
+        now: int,
+        password_hash: str,
+    ) -> bool:
+        consumed.append((user_id, token_hash, now, password_hash))
+        return True
+
+    monkeypatch.setattr(user_repository, "consume_password_reset_token", consume_admin_token)
+    app.dependency_overrides[get_current_user] = lambda: admin
+    try:
+        with TestClient(app) as client:
+            page = client.get("/customers")
+            response = client.post(
+                f"/customers/{customer.user_id}/password-reset-whatsapp",
+                follow_redirects=False,
+            )
+            parts = urlsplit(response.headers["location"])
+            message = parse_qs(parts.query)["text"][0]
+            link = message.splitlines()[-1]
+            token = parse_qs(urlsplit(link).query)["token"][0]
+            reset_page = client.get(link)
+            reset_response = client.post(
+                "/reset-password",
+                data={
+                    "token": token,
+                    "password": "a-new-password",
+                    "confirm_password": "a-new-password",
+                },
+                follow_redirects=False,
+            )
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)
+
+    assert "WhatsApp 重設密碼" in page.text
+    assert response.status_code == 303
+    assert parts.scheme == "https"
+    assert parts.netloc == "wa.me"
+    assert parts.path == "/85261234567"
+    assert "30 分鐘內有效" in message
+    assert token.startswith(f"{customer.user_id}.")
+    assert customer.password_reset_token_hash == auth_routes._token_hash(token)
+    assert customer.password_reset_admin_issued
+    assert reset_page.status_code == 200
+    assert "設定新密碼" in reset_page.text
+    assert reset_response.headers["location"] == "/login?password_reset=1"
+    assert len(consumed) == 1
+    assert consumed[0][0] == customer.user_id
+    assert consumed[0][1] == auth_routes._token_hash(token)
+
+
+def test_customer_cannot_generate_admin_password_reset_link() -> None:
+    customer = UserModel(
+        user_id="regular-customer",
+        username="customer",
+        phone_number="+85261234567",
+        password_hash="customer-hash",
+    )
+    app.dependency_overrides[get_current_user] = lambda: customer
+    try:
+        with TestClient(app) as client:
+            response = client.post(
+                "/customers/target-user/password-reset-whatsapp",
+                follow_redirects=False,
+            )
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)
+
+    assert response.status_code == 403
+
+
 def test_registration_sends_email_verification_to_pending_account(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -117,7 +235,7 @@ def test_registration_sends_email_verification_to_pending_account(
         lambda *args: stored.append(args) or True,
     )
     monkeypatch.setattr(
-        auth_routes,
+        auth_routes.email_service,
         "send_email",
         lambda *args, **_kwargs: sent.append(args),
     )
@@ -286,7 +404,7 @@ def test_order_confirmation_sends_pdf_to_verified_customer(
     )
     monkeypatch.setattr(shop_routes, "build_invoice_pdf", lambda _order, _customer: b"%PDF-test")
     monkeypatch.setattr(
-        shop_routes,
+        shop_routes.email_service,
         "send_email",
         lambda *args, **kwargs: sent.append((args, kwargs)),
     )
@@ -304,36 +422,6 @@ def test_order_confirmation_sends_pdf_to_verified_customer(
     assert sent[0][0][0] == customer.email
     assert sent[0][1]["attachment"] == b"%PDF-test"
     assert sent[0][1]["attachment_filename"] == "invoice-order-12.pdf"
-
-
-def test_email_service_sends_pdf_as_mime_attachment(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    captured: list[dict] = []
-    monkeypatch.setattr(email_service.environment_handler, "EMAIL_FROM_ADDRESS", "sender@example.com")
-    monkeypatch.setattr(
-        email_service.ses_client,
-        "send_email",
-        lambda **kwargs: captured.append(kwargs),
-    )
-
-    email_service.send_email(
-        "customer@example.com",
-        "Invoice",
-        "Attached is your invoice.",
-        "<p>Attached is your invoice.</p>",
-        attachment=b"%PDF-test",
-        attachment_filename="invoice.pdf",
-    )
-
-    message = BytesParser(policy=policy.default).parsebytes(
-        captured[0]["Content"]["Raw"]["Data"]
-    )
-    attachment = next(message.iter_attachments())
-    assert captured[0]["Destination"]["ToAddresses"] == ["customer@example.com"]
-    assert message["Subject"] == "Invoice"
-    assert attachment.get_filename() == "invoice.pdf"
-    assert attachment.get_content() == b"%PDF-test"
 
 
 def test_invoice_is_skipped_for_unverified_customer(
@@ -363,7 +451,7 @@ def test_invoice_is_skipped_for_unverified_customer(
         lambda _order_id, status, sent_at=0: recorded_statuses.append(status) or True,
     )
     monkeypatch.setattr(
-        shop_routes,
+        shop_routes.email_service,
         "send_email",
         lambda *args, **kwargs: sent.append((args, kwargs)),
     )
@@ -402,6 +490,32 @@ def test_password_reset_does_not_send_to_unverified_account(
 
     assert response.headers["location"] == "/forgot-password?sent=1"
     assert not issued
+
+
+def test_email_link_base_url_allows_loopback_http_only(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        auth_routes.environment_handler,
+        "PUBLIC_BASE_URL",
+        "http://127.0.0.1:8070/",
+    )
+    assert auth_routes._base_url() == "http://127.0.0.1:8070"
+
+    monkeypatch.setattr(
+        auth_routes.environment_handler,
+        "PUBLIC_BASE_URL",
+        "https://shop.example",
+    )
+    assert auth_routes._base_url() == "https://shop.example"
+
+    monkeypatch.setattr(
+        auth_routes.environment_handler,
+        "PUBLIC_BASE_URL",
+        "http://shop.example",
+    )
+    with pytest.raises(RuntimeError, match="canonical HTTPS origin"):
+        auth_routes._base_url()
 
 
 def test_invoice_pdf_contains_pdf_signature() -> None:

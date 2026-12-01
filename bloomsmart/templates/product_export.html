@@ -15,16 +15,14 @@
 </div>
 
 <script>
-var productPdfProgressTimer = null;
-
 function updateProductExportLink() {
     var selectedType = document.getElementById('product-export-type').value;
     document.getElementById('product-export-link').href =
         '/product/exportPdf/' + encodeURIComponent(selectedType);
 }
 
-function updateProductPdfButton(button, progress) {
-    button.textContent = '生成 PDF ' + progress + '%';
+function updateProductPdfButton(button, label) {
+    button.textContent = label;
 }
 
 async function downloadProductPdf(event, button) {
@@ -35,14 +33,7 @@ async function downloadProductPdf(event, button) {
     button.classList.add('is-loading');
     button.setAttribute('aria-busy', 'true');
     button.setAttribute('aria-disabled', 'true');
-    var progress = 5;
-    updateProductPdfButton(button, progress);
-    productPdfProgressTimer = setInterval(function() {
-        if (progress < 90) {
-            progress += progress < 60 ? 5 : 2;
-            updateProductPdfButton(button, progress);
-        }
-    }, 250);
+    updateProductPdfButton(button, '正在生成 PDF…');
 
     try {
         var response = await fetch(button.href, {
@@ -56,9 +47,6 @@ async function downloadProductPdf(event, button) {
             throw new Error('伺服器沒有返回 PDF 檔案。');
         }
         var blob = await response.blob();
-        clearInterval(productPdfProgressTimer);
-        productPdfProgressTimer = null;
-        updateProductPdfButton(button, 100);
 
         var downloadUrl = URL.createObjectURL(blob);
         var download = document.createElement('a');
@@ -68,15 +56,10 @@ async function downloadProductPdf(event, button) {
         download.click();
         download.remove();
         URL.revokeObjectURL(downloadUrl);
-        setTimeout(function() {
-            button.textContent = '下載 PDF';
-        }, 800);
     } catch (error) {
-        clearInterval(productPdfProgressTimer);
-        productPdfProgressTimer = null;
-        button.textContent = '下載 PDF';
         alert(error.message);
     } finally {
+        button.textContent = '下載 PDF';
         button.dataset.downloading = 'false';
         button.classList.remove('is-loading');
         button.removeAttribute('aria-busy');

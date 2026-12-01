@@ -13,8 +13,11 @@ class EnvironmentHandler:
             os.environ.get("AWS_S3_BUCKET_NAME"),
         )
         self.GOOGLE_CLIENT_ID = os.getenv("GOOGLE_CLIENT_ID", "")
-        self.EMAIL_FROM_ADDRESS = os.getenv("EMAIL_FROM_ADDRESS", "")
         self.PUBLIC_BASE_URL = os.getenv("PUBLIC_BASE_URL", "")
+        self.BREVO_API_KEY = os.getenv("BREVO_API_KEY", "")
+        self.BREVO_SMTP_KEY = os.getenv("BREVO_SMTP_KEY", "")
+        self.BREVO_SENDER_EMAIL = os.getenv("BREVO_SENDER_EMAIL", "")
+        self.BREVO_SENDER_NAME = os.getenv("BREVO_SENDER_NAME", "BloomSmart")
 
 
 environment_handler = EnvironmentHandler()

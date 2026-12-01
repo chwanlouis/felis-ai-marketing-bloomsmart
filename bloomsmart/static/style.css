@@ -137,9 +137,14 @@
     gap: 6px;
 }
 
-.customer-phone-form input {
+.customer-phone-form input,
+.customer-contact-input {
     min-width: 115px;
     padding: 6px;
+}
+
+.customer-contact-input[type="email"] {
+    min-width: 180px;
 }
 
 .customer-status-active,
