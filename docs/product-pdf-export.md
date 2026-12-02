@@ -20,6 +20,9 @@ The Lambda execution role needs `sqs:GetQueueUrl`, `sqs:SendMessage`,
 `arn:aws:s3:::<configured-bucket>/product-pdf-jobs/*`.
 
 Configure an S3 lifecycle rule for the `product-pdf-jobs/` prefix to expire
-objects after one day. When deploying outside the UAT workflow, provision the
-same queue, dead-letter queue, event source mapping, Lambda settings, and
-permissions, and set `PRODUCT_PDF_QUEUE_URL`.
+objects after one day. Invoice PDFs shared by WhatsApp are stored under
+`invoice-downloads/`; their presigned download links expire after one hour.
+Configure the same one-day S3 lifecycle expiration for this prefix so generated
+invoice files are removed after the links expire. When deploying outside the
+UAT workflow, provision the same queue, dead-letter queue, event source mapping,
+Lambda settings, and permissions, and set `PRODUCT_PDF_QUEUE_URL`.

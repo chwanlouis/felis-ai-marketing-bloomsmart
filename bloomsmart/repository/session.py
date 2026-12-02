@@ -1,7 +1,7 @@
 import secrets
 import time
 from typing import Optional
-from .base_repository import DynamoDBBaseRepository
+from guiderail.repository import DynamoDBBaseRepository
 from models.session import SessionModel
 from models.user import UserModel
 from tools.logger import get_logger

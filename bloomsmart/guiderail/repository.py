@@ -4,6 +4,7 @@ from typing import Any, Dict, List, Optional, Type, TypeVar, Generic, Union
 from botocore.exceptions import ClientError
 import boto3
 from pydantic import BaseModel
+from guiderail.implementation import SingleInstanceMeta
 from tools.logger import get_logger
 
 logger = get_logger(__name__)
@@ -11,7 +12,7 @@ logger = get_logger(__name__)
 T = TypeVar("T")
 
 
-class DynamoDBBaseRepository(Generic[T]):
+class DynamoDBBaseRepository(Generic[T], metaclass=SingleInstanceMeta):
     """
     Generic Base Repository for AWS DynamoDB operations.
     Handles dynamic table initialization, float/Decimal casting, full CRUD, and partial updates.

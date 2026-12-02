@@ -1,6 +1,7 @@
 from fastapi.testclient import TestClient
 import pytest
 
+import routes.auth as auth_routes
 import routes.customers as customers_routes
 from lambda_function import app
 from models.session import SessionModel
@@ -86,6 +87,11 @@ def test_login_merges_guest_cart_with_existing_session_cart(
         "verify_identifier_password",
         lambda _identifier, _password: user,
     )
+    monkeypatch.setattr(
+        auth_routes.turnstile_service,
+        "verify_token",
+        lambda _token, _action: True,
+    )
     monkeypatch.setattr(session_repository, "create_session", lambda user: session)
 
     def save_cart(_session_id: str, cart: list[dict[str, object]]) -> bool:
@@ -105,6 +111,7 @@ def test_login_merges_guest_cart_with_existing_session_cart(
             data={
                 "identifier": user.username,
                 "password": "test-password",
+                "cf-turnstile-response": "test-token",
                 "guest_cart": '{"public-product": 3, "another-product": 1}',
             },
             follow_redirects=False,

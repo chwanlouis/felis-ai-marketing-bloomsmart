@@ -1,10 +1,10 @@
 from urllib.parse import urlencode
-
 from fastapi import status
 from fastapi.responses import RedirectResponse
+from guiderail.service import ServiceBaseClass
 
 
-class WhatsAppRedirectService(object):
+class WhatsAppRedirectService(ServiceBaseClass):
     def create_redirect_response(
         self,
         phone_number: str,

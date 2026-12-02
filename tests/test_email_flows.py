@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 import pytest
 
 import routes.auth as auth_routes
-import routes.shop as shop_routes
+import routes.order as order_routes
 from lambda_function import app
 from models.order import OrderModel
 from models.session import SessionModel
@@ -32,6 +32,13 @@ def test_password_reset_email_and_single_use_reset(
     stored_tokens: list[tuple[str, int, int]] = []
     sent_emails: list[tuple[tuple, dict]] = []
     monkeypatch.setattr(auth_routes.environment_handler, "PUBLIC_BASE_URL", "https://shop.example")
+    monkeypatch.setattr(auth_routes.environment_handler, "TURNSTILE_SITE_KEY", "test-site-key")
+    monkeypatch.setattr(auth_routes.environment_handler, "TURNSTILE_SECRET_KEY", "test-secret")
+    monkeypatch.setattr(
+        auth_routes.turnstile_service,
+        "verify_token",
+        lambda _token, _action: True,
+    )
     monkeypatch.setattr(user_repository, "get_by_email", lambda _email: user)
     def store_reset_token(
         user_id: str,
@@ -54,7 +61,10 @@ def test_password_reset_email_and_single_use_reset(
     with TestClient(app) as client:
         request_response = client.post(
             "/forgot-password",
-            data={"email": user.email},
+            data={
+                "email": user.email,
+                "cf-turnstile-response": "test-token",
+            },
             follow_redirects=False,
         )
         forgot_page = client.get(request_response.headers["location"])
@@ -402,9 +412,9 @@ def test_order_confirmation_sends_pdf_to_verified_customer(
         "get_user_by_id",
         lambda user_id: customer if user_id == customer.user_id else admin,
     )
-    monkeypatch.setattr(shop_routes, "build_invoice_pdf", lambda _order, _customer: b"%PDF-test")
+    monkeypatch.setattr(order_routes, "build_invoice_pdf", lambda _order, _customer: b"%PDF-test")
     monkeypatch.setattr(
-        shop_routes.email_service,
+        order_routes.email_service,
         "send_email",
         lambda *args, **kwargs: sent.append((args, kwargs)),
     )
@@ -451,16 +461,131 @@ def test_invoice_is_skipped_for_unverified_customer(
         lambda _order_id, status, sent_at=0: recorded_statuses.append(status) or True,
     )
     monkeypatch.setattr(
-        shop_routes.email_service,
+        order_routes.email_service,
         "send_email",
         lambda *args, **kwargs: sent.append((args, kwargs)),
     )
 
-    result = shop_routes._send_invoice(order.order_id)
+    result = order_routes._send_invoice(order.order_id)
 
     assert result == "skipped"
     assert recorded_statuses == ["skipped"]
     assert not sent
+
+
+def test_admin_can_open_whatsapp_with_invoice_notice(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    customer = UserModel(
+        user_id="invoice-customer",
+        username="customer",
+        phone_number="+85261234567",
+        password_hash="test-hash",
+    )
+    order = OrderModel(
+        order_id="invoice-whatsapp-order",
+        user_id=customer.user_id,
+        username=customer.username,
+        status="confirmed",
+        total=Decimal("125.50"),
+        created_at=1,
+    )
+    admin = UserModel(
+        user_id="invoice-admin",
+        username="admin",
+        password_hash="test-hash",
+        role=UserRole.ADMIN,
+    )
+    session = SessionModel(
+        session_id="invoice-admin-session",
+        user_id=admin.user_id,
+        username=admin.username,
+        role=admin.role,
+        created_at=1,
+        expires_at=4_000_000_000,
+    )
+    monkeypatch.setattr(order_routes, "require_admin", lambda _session: ((session, admin), None))
+    monkeypatch.setattr(order_repository, "get_by_id", lambda _order_id: order)
+    monkeypatch.setattr(user_repository, "get_user_by_id", lambda _user_id: customer)
+    monkeypatch.setattr(
+        user_repository,
+        "normalize_phone_number",
+        lambda phone_number: phone_number,
+    )
+    uploaded_objects: list[dict[str, object]] = []
+    presign_requests: list[dict[str, object]] = []
+    monkeypatch.setattr(
+        order_routes.environment_handler,
+        "S3_BUCKET_NAME",
+        "invoice-test-bucket",
+    )
+    monkeypatch.setattr(order_routes, "build_invoice_pdf", lambda _order, _customer: b"%PDF-test")
+    monkeypatch.setattr(
+        order_routes.s3_client,
+        "put_object",
+        lambda **kwargs: uploaded_objects.append(kwargs),
+    )
+
+    def generate_presigned_url(
+        _operation: str,
+        *,
+        Params: dict[str, str],
+        ExpiresIn: int,
+    ) -> str:
+        presign_requests.append({"Params": Params, "ExpiresIn": ExpiresIn})
+        return "https://s3.example/invoice.pdf?signature=temporary"
+
+    monkeypatch.setattr(
+        order_routes.s3_client,
+        "generate_presigned_url",
+        generate_presigned_url,
+    )
+
+    with TestClient(app) as client:
+        response = client.post(
+            f"/orders/{order.order_id}/invoice/whatsapp",
+            follow_redirects=False,
+        )
+
+    parts = urlsplit(response.headers["location"])
+    message = parse_qs(parts.query)["text"][0]
+    assert response.status_code == 303
+    assert parts.netloc == "wa.me"
+    assert parts.path == "/85261234567"
+    assert "https://s3.example/invoice.pdf" in message
+    assert len(uploaded_objects) == 1
+    assert uploaded_objects[0]["Bucket"] == "invoice-test-bucket"
+    assert uploaded_objects[0]["Body"] == b"%PDF-test"
+    assert uploaded_objects[0]["ContentType"] == "application/pdf"
+    assert presign_requests[0]["ExpiresIn"] == 3600
+
+
+def test_admin_orders_render_from_order_template(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    admin = UserModel(
+        user_id="orders-admin",
+        username="admin",
+        password_hash="test-hash",
+        role=UserRole.ADMIN,
+    )
+    session = SessionModel(
+        session_id="orders-admin-session",
+        user_id=admin.user_id,
+        username=admin.username,
+        role=admin.role,
+        created_at=1,
+        expires_at=4_000_000_000,
+    )
+    monkeypatch.setattr(order_routes, "require_admin", lambda _session: ((session, admin), None))
+    monkeypatch.setattr(order_repository, "list_orders", lambda: [])
+
+    with TestClient(app) as client:
+        response = client.get("/orders")
+
+    assert response.status_code == 200
+    assert "訂單管理" in response.text
+    assert "admin-orders-table" in response.text
 
 
 def test_password_reset_does_not_send_to_unverified_account(
@@ -474,6 +599,11 @@ def test_password_reset_does_not_send_to_unverified_account(
         is_email_verified=False,
     )
     issued: list[UserModel] = []
+    monkeypatch.setattr(
+        auth_routes.turnstile_service,
+        "verify_token",
+        lambda _token, _action: True,
+    )
     monkeypatch.setattr(user_repository, "get_by_email", lambda _email: user)
     monkeypatch.setattr(
         auth_routes,
@@ -484,7 +614,10 @@ def test_password_reset_does_not_send_to_unverified_account(
     with TestClient(app) as client:
         response = client.post(
             "/forgot-password",
-            data={"email": user.email},
+            data={
+                "email": user.email,
+                "cf-turnstile-response": "test-token",
+            },
             follow_redirects=False,
         )
 

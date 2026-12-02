@@ -26,6 +26,7 @@ from tools.logger import get_logger
 from tools.roles import AuthenticatedUser
 from services.cart_service import merge_guest_cart
 from services.brevo import EmailDeliveryError, email_service
+from services.turnstile import TurnstileVerificationError, turnstile_service
 from tools.env_handler import environment_handler
 
 
@@ -294,7 +295,16 @@ def login_page(
         "1": "帳號、電郵地址、手機號碼或密碼錯誤，請重新再試。",
         "session": "無法建立登入工作階段，請稍後再試。",
         "cart": "購物車無法同步，請保留購物車資料並重新登入。",
+        "captcha": "請完成驗證後再登入。",
+        "captcha_unavailable": "驗證服務暫時無法使用，請稍後再試。",
     }
+    turnstile_enabled = bool(
+        environment_handler.TURNSTILE_SITE_KEY.strip()
+        and environment_handler.TURNSTILE_SECRET_KEY.strip()
+    )
+    error_message = messages.get(error, "")
+    if not turnstile_enabled:
+        error_message = "登入驗證服務目前未設定，請稍後再試。"
     success_message = ""
     if not error:
         if email_verified == "1":
@@ -306,8 +316,10 @@ def login_page(
                 "註冊成功。如已提供電郵，請開啟驗證連結；帳戶需經管理員驗證後才可登入。"
             )
     return get_login_html(
-        error_msg=messages.get(error, ""),
+        error_msg=error_message,
         success_msg=success_message,
+        turnstile_site_key=environment_handler.TURNSTILE_SITE_KEY,
+        turnstile_enabled=turnstile_enabled,
     )
 
 
@@ -315,8 +327,27 @@ def login_page(
 def handle_login(
     identifier: str = Form(...),
     password: str = Form(...),
+    captcha_token: str | None = Form(
+        default=None,
+        alias="cf-turnstile-response",
+        max_length=2048,
+    ),
     guest_cart: str = Form(default=""),
 ) -> RedirectResponse:
+    try:
+        captcha_valid = turnstile_service.verify_token(captcha_token or "", "login")
+    except TurnstileVerificationError as exc:
+        logger.error("Turnstile login verification unavailable: %s", exc)
+        return RedirectResponse(
+            url="/login?error=captcha_unavailable",
+            status_code=status.HTTP_303_SEE_OTHER,
+        )
+    if not captcha_valid:
+        return RedirectResponse(
+            url="/login?error=captcha",
+            status_code=status.HTTP_303_SEE_OTHER,
+        )
+
     user = user_repository.verify_identifier_password(identifier, password)
     if not user:
         logger.warning("Password login failed")
@@ -327,7 +358,24 @@ def handle_login(
 
 
 @router.post("/login/email")
-def handle_email_login(payload: EmailLoginRequest):
+def handle_email_login(payload: EmailLoginRequest) -> RedirectResponse:
+    try:
+        captcha_valid = turnstile_service.verify_token(
+            payload.captcha_token,
+            "login",
+        )
+    except TurnstileVerificationError as exc:
+        logger.error("Turnstile email login verification unavailable: %s", exc)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Authentication is temporarily unavailable",
+        ) from exc
+    if not captcha_valid:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="CAPTCHA verification failed",
+        )
+
     user = user_repository.get_by_email(payload.email)
     if not user or not user.is_active or not user.is_validated:
         raise HTTPException(status_code=401, detail="Invalid email or password")
@@ -387,21 +435,56 @@ def forgot_password_page(
     sent: str = Query(default=""),
     expired: str = Query(default=""),
     error: str = Query(default=""),
+    captcha: str = Query(default=""),
 ) -> str:
     message = ""
-    if sent == "1":
+    is_error = False
+    turnstile_enabled = bool(
+        environment_handler.TURNSTILE_SITE_KEY.strip()
+        and environment_handler.TURNSTILE_SECRET_KEY.strip()
+    )
+    if not turnstile_enabled:
+        message = "驗證服務目前未設定，請稍後再試。"
+        is_error = True
+    elif captcha == "1":
+        message = "驗證未通過，請完成驗證後重試。"
+        is_error = True
+    elif sent == "1":
         message = "如該電郵地址符合資格，我們會發送密碼重設連結。"
     elif expired == "1":
         message = "重設連結無效或已過期，請重新申請。"
+        is_error = True
     elif error == "1":
         message = "目前無法處理要求，請稍後再試。"
-    return get_forgot_password_html(message)
+        is_error = True
+    return get_forgot_password_html(
+        message,
+        is_error=is_error,
+        turnstile_site_key=environment_handler.TURNSTILE_SITE_KEY,
+        turnstile_enabled=turnstile_enabled,
+    )
 
 
 @router.post("/forgot-password")
 def request_password_reset(
     email: str = Form(...),
+    captcha_token: str | None = Form(
+        default=None,
+        alias="cf-turnstile-response",
+        max_length=2048,
+    ),
 ) -> RedirectResponse:
+    try:
+        captcha_valid = turnstile_service.verify_token(
+            captcha_token or "",
+            "password_reset",
+        )
+    except TurnstileVerificationError as exc:
+        logger.error("Turnstile password reset verification unavailable: %s", exc)
+        return _redirect("/forgot-password", error="1")
+    if not captcha_valid:
+        return _redirect("/forgot-password", captcha="1")
+
     user = user_repository.get_by_email(email)
     if (
         user

@@ -1,0 +1,63 @@
+{% if page_kind == "customer_orders" %}
+<h1>我的訂單</h1>
+<a class="btn btn-blue" href="/shop/all">返回商店</a>
+<div class="shop-order-cards">
+{% for order in orders %}
+<article class="card">
+    <div class="shop-order-heading"><strong>訂單 {{ order.short_id }}</strong><span>{{ order.created_at }}</span></div>
+    <p>{% for item in order["items"] %}{{ item.name }}{% if item.quantity is not none %}（數量：{{ item.quantity }}）{% endif %}{% if item.actual_weight is not none %}（總重量：{{ item.actual_weight }} {{ item.weight_unit }}）{% endif %}{% if not loop.last %}<br>{% endif %}{% endfor %}</p>
+    <p>總額：${{ order.total }}　狀態：{{ order.status_label }}</p>
+    <a class="btn btn-blue btn-sm" href="/shop/orders/{{ order.order_id }}">查看詳情</a>
+</article>
+{% else %}<div class="card">暫無訂單。</div>{% endfor %}
+</div>
+
+{% elif page_kind == "order_confirmation" %}
+<h1>訂單詳情</h1>
+<div class="card order-detail-card">
+    <div class="order-detail-header"><h2>訂單編號：{{ order.order_id }}</h2><span>狀態：{{ order.status_label }}</span></div>
+    <div class="order-items-table"><table>
+        <thead><tr><th>產品名稱</th><th>數量</th><th>小計</th></tr></thead>
+        <tbody>{% for item in order["items"] %}<tr><td><div class="order-item-product">
+            {% if item.photo_url %}<img class="order-item-image" src="{{ item.photo_url }}" alt="{{ item.name }}">
+            {% else %}<span class="order-item-image-placeholder">無圖片</span>{% endif %}
+            <span>{{ item.name }}{% if item.actual_weight is not none %}<br><small>總重量：{{ item.actual_weight }} {{ item.weight_unit }}</small>{% endif %}</span>
+        </div></td><td>{{ item.quantity }}</td><td>${{ item.line_total }}</td></tr>{% endfor %}</tbody>
+    </table></div>
+    <h2 class="order-detail-total">總額：${{ order.total }}</h2>
+    <a class="btn btn-blue" href="/shop/orders">返回我的訂單</a>
+</div>
+
+{% elif page_kind == "admin_orders" %}
+<h1>訂單管理</h1>
+{% if invoice_message %}<div class="success-msg">{{ invoice_message }}</div>{% endif %}
+<div class="card admin-orders-table"><table>
+    <tr><th>訂單</th><th>客戶</th><th>產品及重量</th><th>總額</th><th>狀態</th><th>發票寄送</th></tr>
+    {% for order in orders %}<tr>
+        <td>{{ order.short_id }}</td><td>{{ order.username }}</td>
+        <td><form action="/orders/{{ order.order_id }}/weight" method="post">
+            <table><tr><th>產品</th><th>重量/數量</th><th>單位</th></tr>
+            {% for item in order["items"] %}<tr><td>{{ item.name }}{% if item.actual_weight is not none %}<br><small>已記錄：{{ item.actual_weight }} {{ item.weight_unit }}</small>{% endif %}</td>
+                <td><input type="number" name="actual_weight" min="0.001" step="0.001" value="{{ item.actual_weight or '' }}" required></td>
+                <td>{{ item.unit }}</td></tr>{% endfor %}
+            </table>
+            <button class="btn btn-blue btn-sm" type="submit" {% if order.status != "pending" %}disabled{% endif %}>更新最終重量</button>
+        </form></td>
+        <td>${{ order.total }}</td>
+        <td><form action="/orders/{{ order.order_id }}/status" method="post">
+            <select name="status">{% for value, label in statuses %}<option value="{{ value }}" {% if value == order.status %}selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+            <button class="btn btn-blue btn-sm">更新</button>
+        </form></td>
+        <td>{{ order.invoice_email_status_label }}{% if order.status == "confirmed" %}<br>
+            <form action="/orders/{{ order.order_id }}/invoice" method="post">
+                <button class="btn btn-blue btn-sm" type="submit">📧 Mail</button>
+            </form>
+            {% if order.has_whatsapp %}
+            <form action="/orders/{{ order.order_id }}/invoice/whatsapp" method="post" target="_blank">
+                <button class="btn btn-green btn-sm" type="submit">💬 WhatsApp</button>
+            </form>
+            {% endif %}{% endif %}
+        </td>
+    </tr>{% else %}<tr><td colspan="6">暫無訂單。</td></tr>{% endfor %}
+</table></div>
+{% endif %}

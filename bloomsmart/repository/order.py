@@ -1,7 +1,7 @@
 from decimal import Decimal
 from typing import List, Optional
 from botocore.exceptions import ClientError
-from .base_repository import DynamoDBBaseRepository
+from guiderail.repository import DynamoDBBaseRepository
 from models.order import OrderModel
 
 

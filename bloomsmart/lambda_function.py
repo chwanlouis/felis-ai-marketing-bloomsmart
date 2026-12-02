@@ -1,5 +1,5 @@
-import asyncio
 import os
+import asyncio
 from typing import Any
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exception_handlers import http_exception_handler
@@ -10,6 +10,7 @@ from routes.auth import router as auth_router
 from tools.webpage import APP_ICON_URL
 from routes.products import router as products_router
 from routes.whatsapp import router as whatsapp_router
+from routes.order import router as order_router
 from routes.shop import router as shop_router
 from routes.customers import router as customers_router
 from tools.logger import get_logger
@@ -51,7 +52,6 @@ async def http_exception_handler_for_browser_authentication(
     return await http_exception_handler(request, exc)
 
 
-# Web App Manifest for Android & PWA
 @app.get("/manifest.json", response_class=JSONResponse)
 def get_manifest():
     return {
@@ -81,13 +81,13 @@ def get_manifest():
 app.include_router(auth_router)
 app.include_router(products_router)
 app.include_router(whatsapp_router)
+app.include_router(order_router)
 app.include_router(shop_router)
 app.include_router(customers_router)
 handler = Mangum(app)
 
 
 def lambda_handler(event: dict[str, Any], context: Any) -> Any:
-    """Event loop wrapper for Python 3.14+ compatibility"""
     logger.info("Lambda request received")
     records = event.get("Records")
     if (
@@ -97,7 +97,6 @@ def lambda_handler(event: dict[str, Any], context: Any) -> Any:
         and records[0].get("eventSource") == "aws:sqs"
     ):
         return handle_product_pdf_sqs_event(event)
-
     try:
         loop = asyncio.get_event_loop()
         if loop.is_closed():
@@ -105,5 +104,4 @@ def lambda_handler(event: dict[str, Any], context: Any) -> Any:
     except RuntimeError:
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
-
     return handler(event, context)

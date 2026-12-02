@@ -14,6 +14,8 @@ class EnvironmentHandler:
         )
         self.GOOGLE_CLIENT_ID = os.getenv("GOOGLE_CLIENT_ID", "")
         self.PUBLIC_BASE_URL = os.getenv("PUBLIC_BASE_URL", "")
+        self.TURNSTILE_SITE_KEY = os.getenv("TURNSTILE_SITE_KEY", "")
+        self.TURNSTILE_SECRET_KEY = os.getenv("TURNSTILE_SECRET_KEY", "")
         self.BREVO_API_KEY = os.getenv("BREVO_API_KEY", "")
         self.BREVO_SMTP_KEY = os.getenv("BREVO_SMTP_KEY", "")
         self.BREVO_SENDER_EMAIL = os.getenv("BREVO_SENDER_EMAIL", "")

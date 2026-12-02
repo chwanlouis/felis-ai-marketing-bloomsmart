@@ -2,7 +2,7 @@ import base64
 import json
 import urllib.error
 import urllib.request
-
+from guiderail.service import ServiceBaseClass
 from tools.env_handler import environment_handler
 from tools.logger import get_logger
 
@@ -15,7 +15,7 @@ class EmailDeliveryError(RuntimeError):
     pass
 
 
-class BrevoEmailService(object):
+class BrevoEmailService(ServiceBaseClass):
     def send_email(
         self,
         recipient: str,

@@ -1,12 +1,12 @@
 import re
 import time
 import uuid
-from typing import Any, List, Literal, Optional
+from typing import List, Literal, Optional
 
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHash, VerificationError, VerifyMismatchError
 from botocore.exceptions import ClientError
-from .base_repository import DynamoDBBaseRepository
+from guiderail.repository import DynamoDBBaseRepository
 from models.user import UserModel, UserRole
 from tools.logger import get_logger
 

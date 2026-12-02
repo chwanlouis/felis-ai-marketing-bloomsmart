@@ -1,6 +1,6 @@
 import uuid
 from typing import Any, Dict, List, Optional
-from .base_repository import DynamoDBBaseRepository
+from guiderail.repository import DynamoDBBaseRepository
 from models.product import ProductModel
 
 

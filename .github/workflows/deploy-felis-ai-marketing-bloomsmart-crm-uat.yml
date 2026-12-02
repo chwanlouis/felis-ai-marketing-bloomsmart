@@ -141,7 +141,10 @@ jobs:
                 {
                   Effect:"Allow",
                   Action:["s3:GetObject","s3:PutObject"],
-                  Resource:("arn:aws:s3:::" + $bucket + "/product-pdf-jobs/*")
+                  Resource:[
+                    ("arn:aws:s3:::" + $bucket + "/product-pdf-jobs/*"),
+                    ("arn:aws:s3:::" + $bucket + "/invoice-downloads/*")
+                  ]
                 }
               ]
             }' > product-pdf-job-policy.json

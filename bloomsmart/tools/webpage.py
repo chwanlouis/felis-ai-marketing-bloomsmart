@@ -19,24 +19,71 @@ _JINJA_ENVIRONMENT = Environment(
 APP_ICON_URL = "https://aws-felis-ai-marketing-bloomsmart.s3.ap-southeast-2.amazonaws.com/static/felis_icon.jpeg"
 
 
-def get_login_html(error_msg: str = "", success_msg: str = "") -> str:
+def get_login_html(
+    error_msg: str = "",
+    success_msg: str = "",
+    turnstile_site_key: str = "",
+    turnstile_enabled: bool = True,
+) -> str:
     error_block = f'<div class="error-msg">{error_msg}</div>' if error_msg else ""
     success_block = (
         f'<div class="success-msg">{escape(success_msg)}</div>'
         if success_msg
         else ""
     )
+    turnstile_widget = (
+        '<div class="cf-turnstile" data-sitekey="'
+        f'{escape(turnstile_site_key, quote=True)}" data-action="login"></div>'
+        if turnstile_enabled
+        else ""
+    )
+    turnstile_script = (
+        '<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" '
+        "async defer></script>"
+        if turnstile_enabled
+        else ""
+    )
     return _render_template(
         "login.html",
         error_block=error_block,
         success_block=success_block,
+        turnstile_widget=turnstile_widget,
+        turnstile_script=turnstile_script,
+        turnstile_disabled="" if turnstile_enabled else "disabled",
     )
 
 
-def get_forgot_password_html(message: str = "") -> str:
+def get_forgot_password_html(
+    message: str = "",
+    *,
+    is_error: bool = False,
+    turnstile_site_key: str = "",
+    turnstile_enabled: bool = True,
+) -> str:
+    message_class = "error-msg" if is_error else "success-msg"
+    turnstile_widget = (
+        '<div class="cf-turnstile" data-sitekey="'
+        f'{escape(turnstile_site_key, quote=True)}" '
+        'data-action="password_reset"></div>'
+        if turnstile_enabled
+        else ""
+    )
+    turnstile_script = (
+        '<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" '
+        "async defer></script>"
+        if turnstile_enabled
+        else ""
+    )
     return _render_template(
         "forgot_password.html",
-        message_block=f'<div class="success-msg">{escape(message)}</div>' if message else "",
+        message_block=(
+            f'<div class="{message_class}">{escape(message)}</div>'
+            if message
+            else ""
+        ),
+        turnstile_widget=turnstile_widget,
+        turnstile_script=turnstile_script,
+        turnstile_disabled="" if turnstile_enabled else "disabled",
     )
 
 
