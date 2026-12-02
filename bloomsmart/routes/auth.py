@@ -539,19 +539,57 @@ def reset_password(
 def email_verification_page(
     sent: str = Query(default=""),
     invalid: str = Query(default=""),
+    error: str = Query(default=""),
+    captcha: str = Query(default=""),
 ) -> str:
     message = ""
-    if sent == "1":
+    is_error = False
+    turnstile_enabled = bool(
+        environment_handler.TURNSTILE_SITE_KEY.strip()
+        and environment_handler.TURNSTILE_SECRET_KEY.strip()
+    )
+    if not turnstile_enabled:
+        message = "驗證服務目前未設定，請稍後再試。"
+        is_error = True
+    elif captcha == "1":
+        message = "請完成驗證後再發送電郵驗證連結。"
+        is_error = True
+    elif error == "1":
+        message = "驗證服務暫時無法使用，請稍後再試。"
+        is_error = True
+    elif sent == "1":
         message = "如該電郵地址需要驗證，我們會發送驗證連結。"
     elif invalid == "1":
         message = "驗證連結無效、已過期或已使用。"
-    return get_email_verification_html(message)
+        is_error = True
+    return get_email_verification_html(
+        message,
+        is_error=is_error,
+        turnstile_site_key=environment_handler.TURNSTILE_SITE_KEY,
+        turnstile_enabled=turnstile_enabled,
+    )
 
 
 @router.post("/email-verification")
 def resend_email_verification(
     email: str = Form(...),
+    captcha_token: str | None = Form(
+        default=None,
+        alias="cf-turnstile-response",
+        max_length=2048,
+    ),
 ) -> RedirectResponse:
+    try:
+        captcha_valid = turnstile_service.verify_token(
+            captcha_token or "",
+            "email_verification",
+        )
+    except TurnstileVerificationError as exc:
+        logger.error("Turnstile email verification unavailable: %s", exc)
+        return _redirect("/email-verification", error="1")
+    if not captcha_valid:
+        return _redirect("/email-verification", captcha="1")
+
     user = user_repository.get_by_email(email)
     if user:
         issue_email_verification(user)

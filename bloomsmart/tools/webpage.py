@@ -87,10 +87,37 @@ def get_forgot_password_html(
     )
 
 
-def get_email_verification_html(message: str = "") -> str:
+def get_email_verification_html(
+    message: str = "",
+    *,
+    is_error: bool = False,
+    turnstile_site_key: str = "",
+    turnstile_enabled: bool = True,
+) -> str:
+    message_class = "error-msg" if is_error else "success-msg"
+    turnstile_widget = (
+        '<div class="cf-turnstile" data-sitekey="'
+        f'{escape(turnstile_site_key, quote=True)}" '
+        'data-action="email_verification"></div>'
+        if turnstile_enabled
+        else ""
+    )
+    turnstile_script = (
+        '<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" '
+        "async defer></script>"
+        if turnstile_enabled
+        else ""
+    )
     return _render_template(
         "email_verification.html",
-        message_block=f'<div class="success-msg">{escape(message)}</div>' if message else "",
+        message_block=(
+            f'<div class="{message_class}">{escape(message)}</div>'
+            if message
+            else ""
+        ),
+        turnstile_widget=turnstile_widget,
+        turnstile_script=turnstile_script,
+        turnstile_disabled="" if turnstile_enabled else "disabled",
     )
 
 

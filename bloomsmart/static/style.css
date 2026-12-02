@@ -776,6 +776,10 @@ img.thumb {
     text-align: center;
 }
 
+.auth-card p a {
+    color: #f8fafc;
+}
+
 .cf-turnstile {
     display: flex;
     justify-content: center;
