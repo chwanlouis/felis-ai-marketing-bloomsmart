@@ -776,6 +776,12 @@ img.thumb {
     text-align: center;
 }
 
+.cf-turnstile {
+    display: flex;
+    justify-content: center;
+    margin: 16px 0;
+}
+
 .error-msg {
     background: rgba(239, 68, 68, 0.1);
     border: 1px solid rgba(239, 68, 68, 0.3);
